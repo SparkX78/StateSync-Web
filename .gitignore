@@ -1,0 +1,19 @@
+# Backend
+backend/target/
+backend/.mvn/
+backend/*.iml
+backend/.idea/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Database & Logs
+pgdata/
+*.log
+
+# OS & Environment
+.DS_Store
+Thumbs.db
+.vscode/

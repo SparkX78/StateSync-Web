@@ -1,0 +1,95 @@
+import React from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
+import { CartProvider } from './context/CartContext';
+import { Navbar } from './components/Navbar';
+import { Footer } from './components/Footer';
+import { ProtectedRoute } from './components/ProtectedRoute';
+
+import { Home } from './pages/Home';
+import { RestaurantDetails } from './pages/RestaurantDetails';
+import { Cart } from './pages/Cart';
+import { Checkout } from './pages/Checkout';
+import { OrderConfirmation } from './pages/OrderConfirmation';
+import { MyOrders } from './pages/MyOrders';
+import { Login } from './pages/Login';
+import { Register } from './pages/Register';
+import { Profile } from './pages/Profile';
+
+export const App: React.FC = () => {
+  return (
+    <Router>
+      <AuthProvider>
+        <CartProvider>
+          <div className="min-h-screen flex flex-col bg-[#FFFDFC]">
+            <Navbar />
+            <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+              <Routes>
+                {/* 1. Home */}
+                <Route path="/" element={<Home />} />
+
+                {/* 2. Restaurant Details and Menu */}
+                <Route path="/restaurants/:id" element={<RestaurantDetails />} />
+
+                {/* 3. Cart Page */}
+                <Route path="/cart" element={<Cart />} />
+
+                {/* 4. Checkout Page (Protected) */}
+                <Route
+                  path="/checkout"
+                  element={
+                    <ProtectedRoute>
+                      <Checkout />
+                    </ProtectedRoute>
+                  }
+                />
+
+                {/* 5. Order Confirmation (Protected) */}
+                <Route
+                  path="/orders/:id"
+                  element={
+                    <ProtectedRoute>
+                      <OrderConfirmation />
+                    </ProtectedRoute>
+                  }
+                />
+
+                {/* 6. My Orders (Protected) */}
+                <Route
+                  path="/my-orders"
+                  element={
+                    <ProtectedRoute>
+                      <MyOrders />
+                    </ProtectedRoute>
+                  }
+                />
+
+                {/* 7. Login Page */}
+                <Route path="/login" element={<Login />} />
+
+                {/* 8. Register Page */}
+                <Route path="/register" element={<Register />} />
+
+                {/* 9. Profile Page (Protected) */}
+                <Route
+                  path="/profile"
+                  element={
+                    <ProtectedRoute>
+                      <Profile />
+                    </ProtectedRoute>
+                  }
+                />
+
+                {/* Fallback */}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </main>
+            <Footer />
+          </div>
+        </CartProvider>
+      </AuthProvider>
+    </Router>
+  );
+};
+
+export default App;
