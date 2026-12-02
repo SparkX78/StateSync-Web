@@ -3,6 +3,7 @@ import { ArrowRight, Search } from 'lucide-react';
 import { restaurantService } from '../services/restaurantService';
 import { Restaurant } from '../types';
 import { RestaurantCard } from '../components/RestaurantCard';
+import { useStateSync } from '../statesync/useStateSync';
 
 const CATEGORIES = [
   {
@@ -32,10 +33,21 @@ const CATEGORIES = [
 ];
 
 export const Home: React.FC = () => {
+  const {
+    searchQuery: syncedSearch,
+    selectedCategoryFilter: syncedCategory,
+    setHomeFilterState,
+  } = useStateSync();
+
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedCategory, setSelectedCategory] = useState<string>(syncedCategory || 'All');
+  const [searchQuery, setSearchQuery] = useState<string>(syncedSearch || '');
+
+  useEffect(() => {
+    setSelectedCategory(syncedCategory || 'All');
+    setSearchQuery(syncedSearch || '');
+  }, [syncedCategory, syncedSearch]);
 
   useEffect(() => {
     fetchRestaurants();
@@ -58,7 +70,13 @@ export const Home: React.FC = () => {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setHomeFilterState(searchQuery, selectedCategory);
     fetchRestaurants(searchQuery);
+  };
+
+  const handleCategorySelect = (nextCategory: string) => {
+    setSelectedCategory(nextCategory);
+    setHomeFilterState(searchQuery, nextCategory);
   };
 
   const scrollToRestaurants = () => {
@@ -112,7 +130,7 @@ export const Home: React.FC = () => {
           </h2>
           {selectedCategory !== 'All' && (
             <button
-              onClick={() => setSelectedCategory('All')}
+              onClick={() => handleCategorySelect('All')}
               className="text-xs font-bold text-[#F46A0B] hover:underline"
             >
               Reset Filter
@@ -126,7 +144,7 @@ export const Home: React.FC = () => {
             return (
               <button
                 key={cat.name}
-                onClick={() => setSelectedCategory(isSelected ? 'All' : cat.name)}
+                onClick={() => handleCategorySelect(isSelected ? 'All' : cat.name)}
                 className={`flex flex-col items-center flex-shrink-0 group focus:outline-none transition-transform ${
                   isSelected ? 'scale-105' : 'hover:scale-105'
                 }`}
@@ -204,6 +222,7 @@ export const Home: React.FC = () => {
               onClick={() => {
                 setSearchQuery('');
                 setSelectedCategory('All');
+                setHomeFilterState('', 'All');
                 fetchRestaurants('');
               }}
               className="px-4 py-2 bg-[#FFF4ED] text-[#F46A0B] font-bold text-xs rounded-xl hover:bg-[#F46A0B] hover:text-white transition-colors"

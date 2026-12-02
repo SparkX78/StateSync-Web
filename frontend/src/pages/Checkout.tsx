@@ -6,13 +6,21 @@ import { addressService } from '../services/addressService';
 import { orderService } from '../services/orderService';
 import { Address, AddressRequest } from '../types';
 import { AddressCard } from '../components/AddressCard';
+import { useStateSync } from '../statesync/useStateSync';
+import { CheckoutStep } from '../statesync/stateTypes';
 
 export const Checkout: React.FC = () => {
   const { cart, refreshCart } = useCart();
   const navigate = useNavigate();
+  const {
+    selectedAddressId: syncedAddressId,
+    checkoutStep: syncedStep,
+    setCheckoutContext,
+    captureCheckpoint,
+  } = useStateSync();
 
   const [addresses, setAddresses] = useState<Address[]>([]);
-  const [selectedAddressId, setSelectedAddressId] = useState<number | null>(null);
+  const [selectedAddressId, setSelectedAddressId] = useState<number | null>(syncedAddressId);
   const [loadingAddresses, setLoadingAddresses] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -34,6 +42,12 @@ export const Checkout: React.FC = () => {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    if (syncedAddressId !== null) {
+      setSelectedAddressId(syncedAddressId);
+    }
+  }, [syncedAddressId]);
+
+  useEffect(() => {
     loadAddresses();
   }, []);
 
@@ -43,8 +57,15 @@ export const Checkout: React.FC = () => {
       const data = await addressService.getAddresses();
       setAddresses(data);
       if (data.length > 0) {
-        const defaultAddr = data.find((a) => a.isDefault) || data[0];
-        setSelectedAddressId(defaultAddr.id);
+        const hasSyncedMatch =
+          syncedAddressId !== null && data.some((a) => a.id === syncedAddressId);
+        if (hasSyncedMatch) {
+          setSelectedAddressId(syncedAddressId);
+        } else {
+          const defaultAddr = data.find((a) => a.isDefault) || data[0];
+          setSelectedAddressId(defaultAddr.id);
+          setCheckoutContext({ selectedAddressId: defaultAddr.id });
+        }
       }
     } catch (err) {
       console.error('Failed to load addresses', err);
@@ -77,6 +98,7 @@ export const Checkout: React.FC = () => {
       const created = await addressService.addAddress(addressForm);
       setAddresses((prev) => [...prev, created]);
       setSelectedAddressId(created.id);
+      setCheckoutContext({ selectedAddressId: created.id, step: 'PAYMENT' });
       setModalOpen(false);
       setAddressForm({
         fullName: '',
@@ -126,6 +148,10 @@ export const Checkout: React.FC = () => {
       // Refresh cart context (cart is now empty on backend)
       await refreshCart();
 
+      // Mark checkout completed & capture checkpoint so session recovery won't re-prompt for this completed order
+      setCheckoutContext({ completed: true, step: 'REVIEW', reviewReady: true });
+      await captureCheckpoint('ORDER_PLACED', true);
+
       // Navigate to order confirmation
       navigate(`/orders/${order.id}`);
     } catch (err: any) {
@@ -168,28 +194,66 @@ export const Checkout: React.FC = () => {
           <div className="absolute left-6 right-6 top-1/2 -translate-y-1/2 h-0.5 bg-[#EEEEEE] z-0"></div>
 
           {/* Step 1: Address */}
-          <div className="flex flex-col items-center relative z-10 space-y-1.5">
+          <button
+            type="button"
+            onClick={() => setCheckoutContext({ step: 'ADDRESS', reviewReady: false })}
+            className="flex flex-col items-center relative z-10 space-y-1.5 focus:outline-none"
+          >
             <div className="w-8 h-8 rounded-full bg-[#F46A0B] text-white flex items-center justify-center font-bold text-xs shadow-md">
               <Check className="w-4 h-4 stroke-[3]" />
             </div>
             <span className="text-xs font-bold text-[#F46A0B]">Address</span>
-          </div>
+          </button>
 
           {/* Step 2: Payment */}
-          <div className="flex flex-col items-center relative z-10 space-y-1.5">
-            <div className="w-8 h-8 rounded-full bg-[#F46A0B] text-white flex items-center justify-center font-bold text-xs shadow-md">
+          <button
+            type="button"
+            onClick={() => setCheckoutContext({ step: 'PAYMENT', reviewReady: false })}
+            className="flex flex-col items-center relative z-10 space-y-1.5 focus:outline-none"
+          >
+            <div
+              className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shadow-md transition-colors ${
+                syncedStep === 'PAYMENT' || syncedStep === 'REVIEW'
+                  ? 'bg-[#F46A0B] text-white'
+                  : 'bg-[#EEEEEE] text-[#777777]'
+              }`}
+            >
               ₹
             </div>
-            <span className="text-xs font-bold text-[#F46A0B]">Payment</span>
-          </div>
+            <span
+              className={`text-xs font-bold ${
+                syncedStep === 'PAYMENT' || syncedStep === 'REVIEW'
+                  ? 'text-[#F46A0B]'
+                  : 'text-[#777777]'
+              }`}
+            >
+              Payment
+            </span>
+          </button>
 
           {/* Step 3: Review */}
-          <div className="flex flex-col items-center relative z-10 space-y-1.5">
-            <div className="w-8 h-8 rounded-full bg-[#EEEEEE] text-[#777777] flex items-center justify-center font-bold text-xs">
+          <button
+            type="button"
+            onClick={() => setCheckoutContext({ step: 'REVIEW', reviewReady: true })}
+            className="flex flex-col items-center relative z-10 space-y-1.5 focus:outline-none"
+          >
+            <div
+              className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs transition-colors ${
+                syncedStep === 'REVIEW'
+                  ? 'bg-[#F46A0B] text-white shadow-md'
+                  : 'bg-[#EEEEEE] text-[#777777]'
+              }`}
+            >
               ✓
             </div>
-            <span className="text-xs font-semibold text-[#777777]">Review</span>
-          </div>
+            <span
+              className={`text-xs font-semibold ${
+                syncedStep === 'REVIEW' ? 'text-[#F46A0B] font-bold' : 'text-[#777777]'
+              }`}
+            >
+              Review
+            </span>
+          </button>
         </div>
       </div>
 
@@ -248,7 +312,13 @@ export const Checkout: React.FC = () => {
                     address={addr}
                     selectable
                     selected={selectedAddressId === addr.id}
-                    onSelect={() => setSelectedAddressId(addr.id)}
+                    onSelect={() => {
+                      setSelectedAddressId(addr.id);
+                      setCheckoutContext({
+                        selectedAddressId: addr.id,
+                        step: 'PAYMENT' as CheckoutStep,
+                      });
+                    }}
                   />
                 ))}
               </div>

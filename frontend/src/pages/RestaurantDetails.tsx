@@ -6,23 +6,48 @@ import { Restaurant, MenuItem } from '../types';
 import { FoodItemCard } from '../components/FoodItemCard';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { useStateSync } from '../statesync/useStateSync';
 
 export const RestaurantDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { cart, addToCart, updateQuantity, removeItem } = useCart();
   const { isAuthenticated } = useAuth();
+  const {
+    activeCategory: syncedCategory,
+    activeTab: syncedTab,
+    setRestaurantContext,
+    setMenuSelection,
+  } = useStateSync();
 
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<'menu' | 'reviews' | 'info'>('menu');
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [activeTab, setActiveTab] = useState<'menu' | 'reviews' | 'info'>(
+    (syncedTab as 'menu' | 'reviews' | 'info') || 'menu'
+  );
+  const [selectedCategory, setSelectedCategory] = useState<string>(syncedCategory || 'All');
   
   // Conflict modal state
   const [conflictModalOpen, setConflictModalOpen] = useState(false);
   const [pendingItem, setPendingItem] = useState<MenuItem | null>(null);
   const [conflictMessage, setConflictMessage] = useState('');
+
+  useEffect(() => {
+    if (id) {
+      const restIdNum = Number(id);
+      if (!Number.isNaN(restIdNum)) {
+        setRestaurantContext(restIdNum);
+      }
+    }
+  }, [id, setRestaurantContext]);
+
+  useEffect(() => {
+    if (syncedCategory) setSelectedCategory(syncedCategory);
+    if (syncedTab === 'menu' || syncedTab === 'reviews' || syncedTab === 'info') {
+      setActiveTab(syncedTab);
+    }
+  }, [syncedCategory, syncedTab]);
 
   useEffect(() => {
     if (id) {
@@ -163,7 +188,10 @@ export const RestaurantDetails: React.FC = () => {
       {/* Navigation Tabs (Menu, Reviews, Info) */}
       <div className="border-b border-[#EEEEEE] flex items-center gap-8 text-sm font-bold">
         <button
-          onClick={() => setActiveTab('menu')}
+          onClick={() => {
+            setActiveTab('menu');
+            setMenuSelection(selectedCategory, 'menu');
+          }}
           className={`pb-3 relative transition-colors ${
             activeTab === 'menu' ? 'text-[#F46A0B]' : 'text-[#777777] hover:text-[#202020]'
           }`}
@@ -174,7 +202,10 @@ export const RestaurantDetails: React.FC = () => {
           )}
         </button>
         <button
-          onClick={() => setActiveTab('reviews')}
+          onClick={() => {
+            setActiveTab('reviews');
+            setMenuSelection(selectedCategory, 'reviews');
+          }}
           className={`pb-3 relative transition-colors ${
             activeTab === 'reviews' ? 'text-[#F46A0B]' : 'text-[#777777] hover:text-[#202020]'
           }`}
@@ -185,7 +216,10 @@ export const RestaurantDetails: React.FC = () => {
           )}
         </button>
         <button
-          onClick={() => setActiveTab('info')}
+          onClick={() => {
+            setActiveTab('info');
+            setMenuSelection(selectedCategory, 'info');
+          }}
           className={`pb-3 relative transition-colors ${
             activeTab === 'info' ? 'text-[#F46A0B]' : 'text-[#777777] hover:text-[#202020]'
           }`}
@@ -207,7 +241,10 @@ export const RestaurantDetails: React.FC = () => {
               return (
                 <button
                   key={cat}
-                  onClick={() => setSelectedCategory(cat)}
+                  onClick={() => {
+                    setSelectedCategory(cat);
+                    setMenuSelection(cat, activeTab);
+                  }}
                   className={`px-5 py-2 rounded-full text-xs font-bold transition-all flex-shrink-0 ${
                     isActive
                       ? 'bg-[#F46A0B] text-white shadow-sm'

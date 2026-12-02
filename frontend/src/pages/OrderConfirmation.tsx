@@ -3,19 +3,22 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Check, Sparkles, Clock, MapPin, Receipt, ArrowRight, X } from 'lucide-react';
 import { orderService } from '../services/orderService';
 import { Order } from '../types';
+import { useStateSync } from '../statesync/useStateSync';
 
 export const OrderConfirmation: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { setCheckoutContext } = useStateSync();
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [trackingModalOpen, setTrackingModalOpen] = useState(false);
 
   useEffect(() => {
+    setCheckoutContext({ completed: true });
     if (id) {
       loadOrder(id);
     }
-  }, [id]);
+  }, [id, setCheckoutContext]);
 
   const loadOrder = async (orderId: string) => {
     try {

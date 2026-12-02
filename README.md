@@ -165,4 +165,106 @@ All 12 acceptance criteria have been verified with 100% pass rate:
 
 ## 📌 Day 1 — Food Ordering Foundation
 
-Day 1 establishes the complete **ChatakeDar Khazana** food ordering platform, including 9 React UI screens, JWT authentication, restaurant discovery, menu browsing, cart management, checkout with demo COD, order placement, order history, and profile management, powered by a Spring Boot REST API and PostgreSQL database.
+Day 1 establishes the complete **ChatakeDar Khazana** food ordering platform, including 9 React UI screens, JWT authentication (extended with email-only registration and SMTP OTP verification), restaurant discovery, menu browsing, cart management, checkout with demo COD, order placement, order history, and profile management, powered by a Spring Boot REST API and PostgreSQL database.
+
+---
+
+## Day 2 — StateSync X: State Capture and Snapshot Engine
+
+### Why StateSync X Is Required
+In multi-step food ordering workflows (browsing restaurants → filtering menus → adding items to cart → proceeding to checkout → selecting a delivery address), refreshing the browser, navigating away, or closing the session normally resets React UI and workflow context. **StateSync X** captures the authenticated user's live working context into PostgreSQL `JSONB`, tracks versioned snapshots and deltas, and lets users seamlessly resume where they left off without losing progress or duplicating cart/order records.
+
+### State Capture Architecture
+- **Frontend (`frontend/src/statesync/`)**:
+  - `stateTypes.ts` — Strongly typed working-state schema (`WorkingStatePayload`), sync statuses (`idle`, `saving`, `saved`, `error`, `recovery_available`), and API DTOs.
+  - `stateSerializer.ts` — Deterministic state serialization, core-signature computation for meaningful diff detection, and restorable-state checks.
+  - `stateCapture.ts` — Per-tab session ID and recovery prompt dismissal helpers.
+  - `stateSyncService.ts` — Axios client for `/api/state/*` endpoints.
+  - `StateSyncProvider.tsx` & `useStateSync.ts` — Debounced automatic capture (`750ms`), serialized in-flight request queue, stale-version (`409`) resync, logout/account-switch cleanup, and recovery orchestration.
+- **UI Components & Routes**:
+  - `RecoveryModal.tsx` — Prompts *"Welcome Back! Your previous session is available."* with **Restore My Session** and **Start Fresh** actions plus non-blocking validation warning banners.
+  - `StateHistory.tsx` (`/state-history`) — Displays workspace version, latest snapshot timestamp, total snapshots, paginated `Full` / `Delta` timeline, reconstructed JSON inspector, manual checkpoint trigger, and per-version **Restore** actions.
+  - `Navbar.tsx` — Live sync status pill (`Saving...`, `Saved vX`, `Sync Failed`, `Recovery Ready`) linked to `/state-history`.
+- **Backend (`backend/src/main/java/com/chatakedar/khazana/`)**:
+  - `StateSyncController` — JWT-protected `/api/state/*` REST endpoints.
+  - `StateSyncService` — Transactional snapshot & checkpoint management, optimistic version enforcement, state reconstruction, and business-entity recovery validation.
+  - `StateDiffEngine` — Recursive JSON diff (`ADD`, `MODIFY`, `REMOVE`), delta reconstruction (`applyDiff`), and recursive stripping of sensitive keys (`password`, `token`, `jwt`, `secret`, `cardNumber`, `cvv`, `pin`, `otp`, etc.).
+
+### State Model and JSON Structure
+```json
+{
+  "schemaVersion": 1,
+  "navigation": {
+    "currentRoute": "/checkout",
+    "previousRoute": "/cart",
+    "currentPage": "CHECKOUT",
+    "selectedRestaurantId": 1,
+    "activeCategory": "Main Course",
+    "activeTab": "menu"
+  },
+  "ordering": {
+    "selectedRestaurantId": 1,
+    "cartId": 3,
+    "cartItemIds": [10, 11],
+    "foodItemIds": [3, 4],
+    "itemQuantities": { "3": 1, "4": 2 },
+    "currentStage": "CHECKOUT"
+  },
+  "checkout": {
+    "step": "PAYMENT",
+    "selectedAddressId": 5,
+    "paymentMethod": "CASH_ON_DELIVERY",
+    "reviewReady": false,
+    "completed": false
+  },
+  "ui": {
+    "searchQuery": "Paneer",
+    "selectedCategoryFilter": "North Indian",
+    "activeTab": "menu",
+    "scrollPosition": 180,
+    "expandedPanels": []
+  },
+  "metadata": {
+    "stateId": "st_...",
+    "deviceSessionId": "sess_...",
+    "captureReason": "SELECT_ADDRESS",
+    "capturedAt": "2026-12-02T13:11:46.000Z"
+  }
+}
+```
+*Existing `carts` and `addresses` tables remain the single source of truth for business data; StateSync X never stores passwords, JWTs, or payment credentials.*
+
+### New Database Tables (PostgreSQL JSONB)
+1. **`workspace_states`**: `id`, `user_id` (FK → `users`), `workspace_key`, `current_version`, `latest_snapshot_id`, `opt_lock_version` (`@Version`), `created_at`, `updated_at` — unique `(user_id, workspace_key)`.
+2. **`state_snapshots`**: `id`, `workspace_id` (FK), `version`, `state_data` (`jsonb`), `snapshot_type` (`FULL` | `DELTA`), `capture_reason`, `created_at` — unique `(workspace_id, version)`.
+3. **`state_changes`**: `id`, `workspace_id` (FK), `from_version`, `to_version`, `change_data` (`jsonb`), `change_type` (`DELTA` | `CHECKPOINT_DELTA`), `created_at` — unique `(workspace_id, from_version, to_version)`.
+4. **`recovery_history`**: `id`, `workspace_id` (FK), `snapshot_id` (FK → `state_snapshots`), `recovered_version`, `recovery_status` (`SUCCESS` | `PARTIAL_SUCCESS` | `FAILED`), `recovery_reason`, `warnings` (`jsonb`), `created_at`.
+
+### Full Snapshots, Delta Changes, and Version Management
+- **Monotonic Versioning**: Every meaningful state transition increments `workspace_states.current_version` inside a `@Transactional` boundary.
+- **Checkpoint Strategy**: Version `1` is always stored as a `FULL` snapshot. Subsequent changes store `DELTA` diffs in `state_changes` and compact delta metadata in `state_snapshots`. Every `statesync.checkpoint.interval` versions (default `5`, e.g., `v1`, `v6`, `v11`, ...), or when `forceCheckpoint=true`, a new `FULL` checkpoint is persisted.
+- **Historical Reconstruction**: Any version `V` is reconstructed by loading the latest `FULL` snapshot with `version <= V` and sequentially applying `state_changes` up to `V`.
+- **Concurrency & No-Op Filtering**: Requests validate `expectedVersion` (returning `409 Conflict` on stale writes) alongside JPA `@Version` optimistic locking. Unchanged core payloads skip redundant snapshot creation (`changed: false`).
+
+### Day 2 REST API Endpoints (All JWT Protected)
+- `POST /api/state/capture` — Validate, sanitize, diff, and persist a new working-state version or checkpoint.
+- `GET /api/state/latest` — Retrieve latest version, metadata, and reconstructed working state.
+- `GET /api/state/history?page=0&size=20` — Paginated snapshot timeline for the authenticated user's workspace.
+- `GET /api/state/{id}` — Reconstruct and inspect a specific historical snapshot (`403` on cross-user access).
+- `POST /api/state/recover/{id}` — Reconstruct snapshot, validate referenced restaurant, address, and live cart, record `recovery_history`, and return safe restoration payload without placing orders.
+
+### Automatic Capture Triggers & Restoration Workflow
+- **Capture Triggers**: Route changes, restaurant selection, menu category/tab selection, cart additions/quantity updates/removals, checkout entry, delivery address selection, checkout step changes (`ADDRESS` → `PAYMENT` → `REVIEW`), home search/category filters, and manual checkpoints.
+- **Restoration Workflow**: On login or page refresh, `StateSyncProvider` checks `GET /api/state/latest` before allowing auto-capture. If a meaningful incomplete session exists, `RecoveryModal` lets the user choose **Restore My Session** (reconciling live cart, validating address/restaurant, restoring UI filters/checkout step/scroll, and navigating back) or **Start Fresh**. Completed orders (`checkout.completed = true`) never trigger abandoned-checkout prompts.
+
+### Verification Status & Known Limitations
+- **Implemented & Tested**:
+  - Backend build (`mvn clean compile`) and unit tests (`mvn test -f backend/pom.xml`: 5/5 passed — `AuthServiceOtpTest` 2/2, `StateSyncEngineTest` 3/3).
+  - Frontend TypeScript & Vite production build (`npm run build` — 0 errors).
+  - PostgreSQL schema verification (`workspace_states`, `state_snapshots`, `state_changes`, `recovery_history` with `jsonb` columns and unique/FK constraints).
+  - Live API integration suite (`test_day2_e2e.mjs` against running Spring Boot + PostgreSQL): all 10 checks passed (`401` JWT guard, empty initial state, `v1 FULL` → `v2..v5 DELTA` → `v6 FULL`, `409` stale version conflict, `v3` delta reconstruction, `403` cross-user isolation, `SUCCESS` session recovery without order placement, and `PARTIAL_SUCCESS` recovery with warning after deleting the address).
+- **Partially Tested / Manual UI Verification Pending**:
+  - Interactive browser E2E walkthrough on `http://localhost:5173` reached login and Spice Villa menu browsing before browser control was handed back to the user; full manual click-through of refresh → `RecoveryModal` → `/state-history` in the active browser tab remains available for final visual confirmation.
+- **Known Limitations (Day 2 Scope)**:
+  - Server-backed persistence only (IndexedDB offline queues, Service Workers, WebSockets, and multi-device sync are reserved for Days 3–5).
+  - `scrollPosition` is stored when another meaningful capture occurs rather than firing continuous scroll-only network requests.
