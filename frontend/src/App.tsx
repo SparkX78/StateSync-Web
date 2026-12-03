@@ -18,6 +18,7 @@ import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { Profile } from './pages/Profile';
 import { StateHistory } from './pages/StateHistory';
+import { SyncStatusPage } from './pages/SyncStatusPage';
 
 export const App: React.FC = () => {
   return (
@@ -91,6 +92,16 @@ export const App: React.FC = () => {
                     element={
                       <ProtectedRoute>
                         <StateHistory />
+                      </ProtectedRoute>
+                    }
+                  />
+
+                  {/* Day 3: StateSync X Offline & Sync Status Page (Protected) */}
+                  <Route
+                    path="/sync-status"
+                    element={
+                      <ProtectedRoute>
+                        <SyncStatusPage />
                       </ProtectedRoute>
                     }
                   />

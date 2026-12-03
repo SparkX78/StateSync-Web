@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { connectivityService } from '../statesync/offline/connectivityService';
 
 const api = axios.create({
   baseURL: '/api',
@@ -19,15 +20,28 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response interceptor to handle 401
+// Response interceptor to handle connectivity tracking and 401 expiry safely
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    connectivityService.reportBackendReachable();
+    return response;
+  },
   (error) => {
-    if (error.response && error.response.status === 401) {
-      // If unauthorized and not on auth endpoints
-      if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/register')) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
+    if (connectivityService.isNetworkError(error)) {
+      connectivityService.reportNetworkFailure();
+    } else if (error.response) {
+      // HTTP response received -> backend is reachable; do NOT mark offline
+      connectivityService.reportBackendReachable();
+
+      if (error.response.status === 401) {
+        if (
+          !window.location.pathname.includes('/login') &&
+          !window.location.pathname.includes('/register')
+        ) {
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
+          window.dispatchEvent(new CustomEvent('statesync:auth-expired'));
+        }
       }
     }
     return Promise.reject(error);

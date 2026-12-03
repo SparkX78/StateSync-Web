@@ -1,6 +1,8 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { OtpResponse, User } from '../types';
 import { authService } from '../services/authService';
+import { connectivityService } from '../statesync/offline/connectivityService';
+import { browserRecovery } from '../statesync/recovery/browserRecovery';
 
 interface AuthContextType {
   user: User | null;
@@ -18,6 +20,21 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function isJwtExpired(token: string): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const payloadJson = atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'));
+    const payload = JSON.parse(payloadJson) as { exp?: number };
+    if (typeof payload.exp === 'number') {
+      return Date.now() >= payload.exp * 1000;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => {
     const saved = localStorage.getItem('user');
@@ -26,24 +43,56 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('token'));
   const [loading, setLoading] = useState<boolean>(true);
 
+  const logout = useCallback(() => {
+    setToken(null);
+    setUser(null);
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    browserRecovery.clearTabNotificationFlag();
+  }, []);
+
+  useEffect(() => {
+    const handleExpired = () => {
+      logout();
+    };
+    window.addEventListener('statesync:auth-expired', handleExpired);
+    return () => window.removeEventListener('statesync:auth-expired', handleExpired);
+  }, [logout]);
+
   useEffect(() => {
     const initAuth = async () => {
       const storedToken = localStorage.getItem('token');
       if (storedToken) {
+        if (isJwtExpired(storedToken)) {
+          // Expired JWT: require re-login, but preserve IndexedDB workspaces safely
+          logout();
+          setLoading(false);
+          return;
+        }
+
+        if (!connectivityService.isOnline()) {
+          // Offline reopen: preserve local authenticated session so IndexedDB recovery works
+          setLoading(false);
+          return;
+        }
+
         try {
           const currentUser = await authService.getCurrentUser();
           setUser(currentUser);
           localStorage.setItem('user', JSON.stringify(currentUser));
-        } catch {
-          // Token invalid or expired
-          logout();
+        } catch (err: any) {
+          // Only log out on explicit 401/403 authentication failure, NEVER on network interruption
+          const status = err?.response?.status;
+          if (status === 401 || status === 403) {
+            logout();
+          }
         }
       }
       setLoading(false);
     };
 
     initAuth();
-  }, []);
+  }, [logout]);
 
   const login = async (email: string, password: string) => {
     const data = await authService.login({ email, password });
@@ -69,13 +118,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return await authService.resendOtp({ email });
   };
 
-  const logout = () => {
-    setToken(null);
-    setUser(null);
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-  };
-
   const updateProfile = async (fullName: string, phone: string) => {
     const updated = await authService.updateProfile({ fullName, phone });
     setUser(updated);
@@ -83,7 +125,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const refreshUser = async () => {
-    if (token) {
+    if (token && connectivityService.isOnline()) {
       const currentUser = await authService.getCurrentUser();
       setUser(currentUser);
       localStorage.setItem('user', JSON.stringify(currentUser));

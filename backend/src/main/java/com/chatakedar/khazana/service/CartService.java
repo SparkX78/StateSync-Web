@@ -154,6 +154,76 @@ public class CartService {
         return mapToDTO(cart);
     }
 
+    /**
+     * Resolves a cart item by cartItemId or menuItemId for offline synchronization,
+     * since offline-created items may not yet know their server-assigned cartItemId.
+     */
+    @Transactional
+    public CartDTO updateItemQuantityForSync(String email, Long cartItemId, Long menuItemId, int quantity) {
+        Cart cart = getOrCreateUserCart(email);
+        CartItem cartItem = resolveCartItemForSync(cart, cartItemId, menuItemId);
+        if (cartItem == null) {
+            if (quantity <= 0) {
+                return mapToDTO(cart);
+            }
+            if (menuItemId != null) {
+                AddToCartRequest addReq = new AddToCartRequest();
+                addReq.setMenuItemId(menuItemId);
+                addReq.setQuantity(quantity);
+                return addItemToCart(email, addReq, false);
+            }
+            throw new ResourceNotFoundException("Cart item not found for quantity update");
+        }
+
+        if (quantity <= 0) {
+            cart.getItems().remove(cartItem);
+            cartItemRepository.delete(cartItem);
+        } else {
+            cartItem.setQuantity(quantity);
+            cartItemRepository.save(cartItem);
+        }
+
+        if (cart.getItems().isEmpty()) {
+            cart.setRestaurant(null);
+        }
+
+        cartRepository.save(cart);
+        return mapToDTO(cart);
+    }
+
+    @Transactional
+    public CartDTO removeItemForSync(String email, Long cartItemId, Long menuItemId) {
+        Cart cart = getOrCreateUserCart(email);
+        CartItem cartItem = resolveCartItemForSync(cart, cartItemId, menuItemId);
+        if (cartItem == null) {
+            // Item already removed; idempotent no-op
+            return mapToDTO(cart);
+        }
+
+        cart.getItems().remove(cartItem);
+        cartItemRepository.delete(cartItem);
+
+        if (cart.getItems().isEmpty()) {
+            cart.setRestaurant(null);
+        }
+
+        cartRepository.save(cart);
+        return mapToDTO(cart);
+    }
+
+    private CartItem resolveCartItemForSync(Cart cart, Long cartItemId, Long menuItemId) {
+        if (cartItemId != null && cartItemId > 0) {
+            Optional<CartItem> byId = cartItemRepository.findById(cartItemId);
+            if (byId.isPresent() && byId.get().getCart().getId().equals(cart.getId())) {
+                return byId.get();
+            }
+        }
+        if (menuItemId != null && menuItemId > 0) {
+            return cartItemRepository.findByCartIdAndMenuItemId(cart.getId(), menuItemId).orElse(null);
+        }
+        return null;
+    }
+
     public CartDTO mapToDTO(Cart cart) {
         CartDTO dto = new CartDTO();
         dto.setId(cart.getId());

@@ -1,5 +1,17 @@
 import React, { useState } from 'react';
-import { History, RotateCcw, Sparkles, Clock, AlertTriangle, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  History,
+  RotateCcw,
+  Sparkles,
+  Clock,
+  AlertTriangle,
+  X,
+  CheckCircle2,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+} from 'lucide-react';
 import { useStateSync } from '../statesync/useStateSync';
 
 export const RecoveryModal: React.FC = () => {
@@ -8,6 +20,15 @@ export const RecoveryModal: React.FC = () => {
     latestPersisted,
     restorePreviousSession,
     dismissRecoveryPrompt,
+    localRecoveryBannerOpen,
+    localRecoveryInfo,
+    dismissLocalRecoveryBanner,
+    lastLocalSaveAt,
+    lastSuccessfulSync,
+    pendingCount,
+    isOnline,
+    synchronizing,
+    syncNow,
     recoveryWarnings,
     clearRecoveryWarnings,
   } = useStateSync();
@@ -24,7 +45,7 @@ export const RecoveryModal: React.FC = () => {
   };
 
   const formatTimestamp = (iso?: string | null) => {
-    if (!iso) return 'Recently';
+    if (!iso) return 'Not yet synced';
     try {
       return new Date(iso).toLocaleString('en-IN', {
         day: 'numeric',
@@ -45,7 +66,7 @@ export const RecoveryModal: React.FC = () => {
 
   return (
     <>
-      {/* Recovery Prompt Modal */}
+      {/* Day 2 Server Snapshot Recovery Prompt Modal */}
       {recoveryPromptOpen && latestPersisted?.hasState && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 space-y-5 shadow-2xl border border-[#EEEEEE]">
@@ -116,6 +137,89 @@ export const RecoveryModal: React.FC = () => {
                 )}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Day 3 Browser Reopen Local Recovery Notification */}
+      {localRecoveryBannerOpen && localRecoveryInfo && (
+        <div
+          data-testid="local-recovery-notification"
+          className="fixed bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-40 sm:max-w-md bg-white border border-[#F46A0B]/30 rounded-3xl p-4 sm:p-5 shadow-2xl space-y-3"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[#FFF4ED] text-[#F46A0B] flex items-center justify-center flex-shrink-0">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="font-extrabold text-sm text-[#202020]">
+                  Your previous session has been recovered.
+                </h4>
+                <p className="text-xs text-[#666666] leading-relaxed">
+                  Your locally saved progress is available. Some changes may still be waiting to synchronize.
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={dismissLocalRecoveryBanner}
+              aria-label="Dismiss recovery notification"
+              className="text-gray-400 hover:text-gray-700 p-1 rounded-lg"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="bg-[#FFFDFC] border border-[#EEEEEE] rounded-2xl p-3 space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between">
+              <span className="text-[#777777]">Last local save</span>
+              <span className="font-bold text-[#202020]">
+                {formatTimestamp(lastLocalSaveAt || localRecoveryInfo.lastLocalSaveAt)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#777777]">Last successful server sync</span>
+              <span className="font-bold text-[#202020]">
+                {formatTimestamp(lastSuccessfulSync || localRecoveryInfo.lastSuccessfulSync)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#777777]">Pending operations</span>
+              <span className="font-bold text-[#F46A0B]">{pendingCount}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#777777]">Connection status</span>
+              <span
+                className={`inline-flex items-center gap-1 font-bold ${
+                  isOnline ? 'text-[#249B52]' : 'text-slate-700'
+                }`}
+              >
+                {isOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+                {isOnline ? 'ONLINE' : 'OFFLINE'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2">
+            <Link
+              to="/sync-status"
+              onClick={dismissLocalRecoveryBanner}
+              className="px-3.5 py-2 border border-[#EEEEEE] hover:border-[#F46A0B] text-xs font-bold text-[#444444] rounded-xl transition-colors"
+            >
+              View Sync Status
+            </Link>
+            {isOnline && pendingCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void syncNow(false)}
+                disabled={synchronizing}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#F46A0B] hover:bg-[#D94D00] text-white text-xs font-bold rounded-xl transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${synchronizing ? 'animate-spin' : ''}`} />
+                <span>{synchronizing ? 'Syncing...' : 'Sync Now'}</span>
+              </button>
+            )}
           </div>
         </div>
       )}

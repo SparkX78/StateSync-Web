@@ -33,6 +33,7 @@ export function derivePageName(route: string): string {
   if (route.startsWith('/my-orders')) return 'MY_ORDERS';
   if (route.startsWith('/profile')) return 'PROFILE';
   if (route.startsWith('/state-history')) return 'STATE_HISTORY';
+  if (route.startsWith('/sync-status')) return 'SYNC_STATUS';
   return 'OTHER';
 }
 
@@ -116,7 +117,8 @@ export function isNonRestorableRoute(route: string): boolean {
   return (
     route.startsWith('/login') ||
     route.startsWith('/register') ||
-    route.startsWith('/state-history')
+    route.startsWith('/state-history') ||
+    route.startsWith('/sync-status')
   );
 }
 

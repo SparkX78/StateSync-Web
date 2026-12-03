@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Offline — ChatakeDar Khazana</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        background: #FFFDFC;
+        color: #202020;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .card {
+        max-width: 440px;
+        width: 100%;
+        background: #ffffff;
+        border: 1px solid #eeeeee;
+        border-radius: 24px;
+        padding: 32px;
+        text-align: center;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.06);
+      }
+      .badge {
+        display: inline-block;
+        padding: 6px 14px;
+        border-radius: 999px;
+        background: #FFF4ED;
+        color: #F46A0B;
+        font-size: 12px;
+        font-weight: 700;
+        margin-bottom: 16px;
+      }
+      h1 {
+        font-size: 22px;
+        margin: 0 0 10px;
+        color: #202020;
+      }
+      p {
+        font-size: 14px;
+        line-height: 1.6;
+        color: #666666;
+        margin: 0 0 24px;
+      }
+      .actions {
+        display: flex;
+        gap: 12px;
+        justify-content: center;
+      }
+      button, a {
+        padding: 12px 20px;
+        border-radius: 14px;
+        font-size: 13px;
+        font-weight: 700;
+        text-decoration: none;
+        cursor: pointer;
+        border: none;
+      }
+      .primary {
+        background: #F46A0B;
+        color: #ffffff;
+      }
+      .secondary {
+        background: #F7F7F7;
+        color: #444444;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="badge">StateSync X Offline Mode</div>
+      <h1>You are currently offline</h1>
+      <p>
+        This page could not be reached right now, but any previously saved cart and checkout progress remains safely stored in your browser.
+      </p>
+      <div class="actions">
+        <a class="secondary" href="/">Go Home</a>
+        <button class="primary" onclick="window.location.reload()">Retry Connection</button>
+      </div>
+    </div>
+  </body>
+</html>

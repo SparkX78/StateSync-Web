@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ShoppingBag, Plus, MapPin, Check, AlertCircle, X } from 'lucide-react';
+import { ShoppingBag, Plus, MapPin, Check, AlertCircle, X, WifiOff } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { addressService } from '../services/addressService';
 import { orderService } from '../services/orderService';
@@ -13,6 +13,8 @@ export const Checkout: React.FC = () => {
   const { cart, refreshCart } = useCart();
   const navigate = useNavigate();
   const {
+    isOnline,
+    pendingCount,
     selectedAddressId: syncedAddressId,
     checkoutStep: syncedStep,
     setCheckoutContext,
@@ -119,6 +121,13 @@ export const Checkout: React.FC = () => {
   };
 
   const handlePlaceOrder = async () => {
+    if (!isOnline) {
+      setErrorMsg(
+        'You are offline. Your cart and delivery address selection are saved locally, but placing an order requires an active internet connection and server verification.'
+      );
+      return;
+    }
+
     if (!cart || cart.items.length === 0) {
       navigate('/cart');
       return;
@@ -256,6 +265,23 @@ export const Checkout: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {!isOnline && (
+        <div
+          data-testid="checkout-offline-warning"
+          className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-3 text-amber-900 text-xs"
+        >
+          <WifiOff className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold text-amber-950">
+              Offline Mode — Order Placement Paused
+            </p>
+            <p className="text-amber-800 leading-relaxed">
+              Your cart and selected delivery address are saved locally in IndexedDB. Placing an order cannot be completed offline and requires reconnection + server validation.
+            </p>
+          </div>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="p-4 bg-red-50 border border-red-200 rounded-2xl flex items-center gap-3 text-red-700 text-xs">
@@ -398,11 +424,15 @@ export const Checkout: React.FC = () => {
           {/* Place Order CTA Button */}
           <button
             onClick={handlePlaceOrder}
-            disabled={submitting}
+            disabled={submitting || !isOnline || pendingCount > 0}
             className="w-full py-3.5 bg-[#F46A0B] hover:bg-[#D94D00] disabled:bg-gray-400 text-white font-bold text-sm rounded-2xl shadow-lg hover:shadow-orange-500/25 transition-all flex items-center justify-center gap-2 active:scale-95"
           >
             {submitting ? (
               <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+            ) : !isOnline ? (
+              <span>Reconnect to Place Order</span>
+            ) : pendingCount > 0 ? (
+              <span>Syncing Pending Changes...</span>
             ) : (
               <span>Place Order (₹{cart.grandTotal})</span>
             )}

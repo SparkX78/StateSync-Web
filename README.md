@@ -268,3 +268,102 @@ In multi-step food ordering workflows (browsing restaurants → filtering menus 
 - **Known Limitations (Day 2 Scope)**:
   - Server-backed persistence only (IndexedDB offline queues, Service Workers, WebSockets, and multi-device sync are reserved for Days 3–5).
   - `scrollPosition` is stored when another meaningful capture occurs rather than firing continuous scroll-only network requests.
+
+---
+
+## Day 3 — Offline-First Persistence and Browser Recovery
+
+### 1. Why Offline-First Support Is Needed
+During multi-step food ordering (browsing restaurants → filtering menus → editing cart quantities → navigating to checkout → selecting a delivery address), network connectivity can drop unexpectedly or the browser may be closed before changes reach the backend. Day 3 extends **StateSync X** with durable browser-side persistence, Service Worker asset caching, an idempotent offline operation queue, automatic reconnection synchronization, and cold-start browser recovery—while ensuring offline actions never create fake placed orders.
+
+### 2. Day 3 Architecture & Project Structure
+```text
+Browser (React + Vite + Service Worker)
+  ├── Application Shell & Static Assets ──► Service Worker (public/sw.js)
+  ├── Working State, Snapshots, Queue, Cache ──► IndexedDB (ChatakeDarStateSync)
+  └── Connectivity & Sync Manager
+        ├── Offline: Optimistic local cart/state + pending_operations queue
+        └── Online:  POST /api/sync/push ─► POST /api/sync/ack ─► GET /api/sync/pull
+                                              │
+                                              ▼
+                               Spring Boot REST API + PostgreSQL 17
+                               (sync_operations, workspace_states, carts, ...)
+```
+
+Added/updated frontend structure:
+```text
+frontend/
+├── public/
+│   ├── sw.js
+│   ├── offline.html
+│   └── favicon.svg
+└── src/
+    ├── pages/SyncStatusPage.tsx            (/sync-status)
+    └── statesync/
+        ├── swRegistration.ts
+        ├── StateSyncProvider.tsx
+        ├── storage/
+        │   ├── databaseSchema.ts
+        │   ├── indexedDB.ts
+        │   └── storageService.ts
+        ├── offline/
+        │   ├── connectivityService.ts
+        │   ├── offlineCache.ts
+        │   ├── offlineManager.ts
+        │   └── operationQueue.ts
+        ├── sync/
+        │   ├── syncManager.ts
+        │   ├── syncService.ts
+        │   └── syncTypes.ts
+        └── recovery/
+            ├── browserRecovery.ts
+            └── recoveryService.ts
+```
+
+### 3. IndexedDB Database & Object Stores
+IndexedDB database **`ChatakeDarStateSync`** (schema v1 with non-destructive versioned migrations in `databaseSchema.ts`) is the primary persistent browser-side store:
+1. **`workspace_states`** (`keyPath: workspaceId`, indexes: `by_userId`, `by_updatedAt`) — Stores `workspaceId` (`chatakedar-web:user_<id>`), `userId`, `currentState`, `localVersion`, `serverVersion`, and `updatedAt`.
+2. **`local_snapshots`** (`keyPath: snapshotId`, indexes: `by_workspaceId`, `by_workspace_version`, `by_createdAt`) — Stores `snapshotId`, `workspaceId`, `version`, `stateData`, `createdAt`, `snapshotType`.
+3. **`pending_operations`** (`keyPath: operationId`, indexes: `by_workspaceId`, `by_status`, `by_workspace_status`, `by_createdAt`) — Stores `operationId`, `workspaceId`, `operationType`, `operationPayload`, `baseVersion`, `serverBaseVersion`, `createdAt`, `retryCount`, `status`.
+4. **`cached_data`** (`keyPath: cacheKey`, indexes: `by_cacheType`, `by_cachedAt`) — Stores previously loaded restaurants, menu items, user-scoped carts (`cart:user_<id>`), addresses (`addresses:user_<id>`), and order history (`orders:user_<id>`).
+5. **`sync_metadata`** (`keyPath: workspaceId`, indexes: `by_syncStatus`) — Stores `lastSuccessfulSync`, `lastServerVersion`, `lastLocalVersion`, `syncStatus`.
+
+All writes await `tx.oncomplete` before resolving, sanitize sensitive keys (`password`, `token`, `jwt`, `secret`, `cvv`, `pin`, `otp`, etc.), and handle `QuotaExceededError` by pruning old local snapshots/acknowledged operations before retrying.
+
+### 4. Service Worker Responsibilities
+Implemented in `frontend/public/sw.js` and registered in `frontend/src/main.tsx`:
+- **Application shell & static assets**: Cache-first for built `/assets/*`, scripts, styles, images, and `/index.html` with controlled background updates; falls back to `/offline.html` when uncached offline.
+- **Public catalog (`GET /api/restaurants/**`, `GET /api/menu/**`)**: Network-first with cached fallback.
+- **Sensitive/authenticated APIs (`/api/auth`, `/api/users`, `/api/cart`, `/api/orders`, `/api/addresses`, `/api/state`, `/api/sync`) & mutations (`POST/PUT/DELETE/PATCH`)**: Never cached or generically replayed by the Service Worker.
+- **Background Sync**: Listens for `sync` (`statesync-pending-ops`) and notifies open client windows, paired with browser `online`/`offline` listeners as a universal fallback.
+
+### 5. Offline State Persistence & Pending Operation Queue
+- Meaningful changes (route, selected restaurant, category, tab, cart items & quantities, checkout step, selected delivery address, search/filter state) persist to IndexedDB first and maintain `localVersion` alongside `serverVersion`.
+- Offline cart mutations (`ADD_CART_ITEM`, `UPDATE_CART_ITEM`, `REMOVE_CART_ITEM`, `CLEAR_CART`) and workspace updates (`UPDATE_WORKSPACE_STATE`, `UPDATE_CHECKOUT_CONTEXT`) generate unique `operationId` values (`op_<uuid>`) and persist ordered `PENDING` operations in `pending_operations`.
+- **Order Safety Rule**: `CREATE_ORDER` / `PLACE_ORDER` / payment execution cannot be queued offline. `Checkout.tsx` disables order submission while offline with an explicit warning banner, and `SyncService` rejects any offline order/payment operation while forcing `checkout.completed = false` during sync.
+
+### 6. Synchronization Architecture & Day 3 REST APIs
+Backend persistence adds `sync_operations` (`SyncOperationRecord`) and `last_synced_at` / `last_sync_status` on `workspace_states`, exposed via JWT-protected `SyncController` (`/api/sync/*`):
+- `POST /api/sync/push` — Validates JWT & user ownership, enforces idempotency via unique `operation_id`, validates `lastKnownServerVersion` / `baseVersion` (`409` on stale state), executes each operation in an isolated `REQUIRES_NEW` transaction for partial-success support (`207 Multi-Status`), and returns per-operation acknowledgements + live cart.
+- `GET /api/sync/pull` — Returns latest server `stateData`, `serverVersion`, `hasChanges`, `liveCart`, and `addresses` for reconciliation.
+- `GET /api/sync/status` — Returns `serverVersion`, `lastSuccessfulSync`, operation counts, and recent `sync_operations` history.
+- `POST /api/sync/ack` — Transitions `PROCESSED` operations owned by the user to `ACKNOWLEDGED` and updates `last_synced_at`.
+
+### 7. Browser Reopen Recovery & Status Indicators
+- **Browser Reopen Recovery (`browserRecovery.ts`)**: On startup/login, `AuthContext` preserves local session identity during offline restarts (logging out only on explicit `401`/`403` or expired JWT while never deleting IndexedDB workspaces). `StateSyncProvider` restores the user-scoped IndexedDB state, cart, and route, and displays **"Your previous session has been recovered."** with last local save time, last successful server sync, pending operation count, and connection status.
+- **Global Navbar Indicator (`Navbar.tsx`)**: Displays `ONLINE — SYNCED`, `OFFLINE`, `SAVING LOCALLY`, `SYNC PENDING`, `SYNCHRONIZING`, `SYNC FAILED`, or `RECOVERY AVAILABLE` (never showing "Synced" when pending ops exist, and distinguishing network errors from HTTP server errors).
+- **Sync Status Route (`/sync-status`)**: Displays live connectivity, local vs. server versions, last local save, last server sync, pending/failed operations, synchronization history, and manual **Sync Now** / retry controls.
+
+### 8. Verification Status & Known Limitations
+- **Implemented and Tested**:
+  - Backend unit tests (`mvn test -f backend/pom.xml`): **7/7 passed** (`AuthServiceOtpTest` 2/2, `StateSyncEngineTest` 3/3, `SyncServiceTest` 2/2 covering idempotency, partial success, stale `CONFLICT`, order blocking, and cross-user isolation).
+  - Frontend production build (`npm --prefix frontend run build`): TypeScript (`tsc`) + Vite build passed with 0 errors.
+  - Live API E2E suite (`test_day3_e2e.mjs` against Spring Boot + PostgreSQL 17): **12/12 checks passed** (`401` JWT guard, Day 1 & Day 2 regression, `/api/sync/push` 5-op batch, duplicate `operationId` prevention, `/api/sync/ack`, `/api/sync/pull`, `checkout.completed=false` enforcement, `207` partial failure + `CREATE_ORDER` block, `409` stale version conflict, cross-user `operationId` rejection, `/api/sync/status`).
+  - Real headless Microsoft Edge CDP browser E2E suite (`test_day3_browser.mjs` against Vite + Spring Boot + PostgreSQL): **11/11 checks passed** (Service Worker `/sw.js` activation, IndexedDB `ChatakeDarStateSync` 5 stores, offline cart quantity/remove persistence, offline checkout order-blocking, complete browser close & offline reopen recovery with `"Your previous session has been recovered."` and `/checkout` restoration, automatic reconnection sync, `/sync-status` live view, and User A / User B isolation).
+- **Implemented, Partially Exercised**:
+  - IndexedDB `QuotaExceededError` pruning fallback and Background Sync `sync` event listener (`sw.js`) are implemented in code; browser quota exhaustion was not artificially triggered in the live browser run, and Background Sync relies on `online` event fallback in headless/non-Chrome environments.
+- **Pending Functionality (Reserved for Days 4–5)**:
+  - Cross-device live WebSocket synchronization, multi-device presence, interactive conflict resolution UI, Redis/Kafka, and full time-travel Recovery Center remain out of Day 3 scope.
+- **Known Limitations (Day 3 Scope)**:
+  - Adding/editing/deleting saved delivery addresses requires active connectivity so authoritative PostgreSQL address IDs are assigned.
+  - Offline browsing of restaurants and menus relies on pages/catalog items previously cached during an online visit.
