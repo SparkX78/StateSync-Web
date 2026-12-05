@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, Minus, Trash2 } from 'lucide-react';
 import { MenuItem } from '../types';
+import { FoodImage } from './FoodImage';
 
 interface FoodItemCardProps {
   item: MenuItem;
@@ -25,11 +26,11 @@ export const FoodItemCard: React.FC<FoodItemCardProps> = ({
       {/* Left Thumbnail + Info */}
       <div className="flex items-center gap-4 flex-1 pr-3">
         {/* Food Thumbnail */}
-        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0">
-          <img
+        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0 border border-[#F3F3F3]">
+          <FoodImage
             src={item.imageUrl}
             alt={item.name}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover object-center"
             loading="lazy"
           />
         </div>

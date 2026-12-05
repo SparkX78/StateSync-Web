@@ -367,3 +367,72 @@ Backend persistence adds `sync_operations` (`SyncOperationRecord`) and `last_syn
 - **Known Limitations (Day 3 Scope)**:
   - Adding/editing/deleting saved delivery addresses requires active connectivity so authoritative PostgreSQL address IDs are assigned.
   - Offline browsing of restaurants and menus relies on pages/catalog items previously cached during an online visit.
+
+---
+
+## Day 4 — Cross-Device Synchronization and Conflict Resolution
+
+### 1. Real-Time WebSocket Integration
+Real-time cross-device synchronization is implemented with **Spring WebSocket + STOMP** (`spring-boot-starter-websocket` on the backend and `@stomp/stompjs` on the frontend) without requiring Redis or Kafka:
+- **Broker & Endpoints (`WebSocketConfig`, `WebSocketSyncController`)**:
+  - `/ws` — Native WebSocket STOMP handshake endpoint (proxied via Vite `/ws` with `ws: true` and bypassed by Service Worker `sw.js`).
+  - `/app/state/update` — Client STOMP destination for publishing working-state updates.
+  - `/topic/workspace/{workspaceId}` — Workspace broadcast channel for `WORKSPACE_UPDATED` and `CONFLICT_RESOLVED` events.
+  - `/user/queue/sync` — User-scoped queue for `CONFLICT_DETECTED`, `CONFLICT_RESOLVED`, and sync error notifications.
+- **JWT & Workspace Ownership Security (`WebSocketAuthInterceptor`)**:
+  - Authenticates STOMP `CONNECT` frames using `Authorization: Bearer <jwt>` header (JWTs are never placed in URLs or logs).
+  - Validates STOMP `SUBSCRIBE` frames on `/topic/workspace/{workspaceId}` against PostgreSQL `workspace_states` (`findByIdWithUser`), rejecting cross-user subscriptions with `AccessDeniedException`.
+  - Handles disconnect lifecycle (`WebSocketSessionEventListener`) and automatic STOMP reconnection (`reconnectDelay: 3000`) paired with REST recovery on reconnect.
+- **Why No Redis / Kafka**: PostgreSQL 17 remains the persistent source of truth and Spring's in-memory STOMP broker cleanly handles single-instance real-time fan-out without introducing unneeded broker infrastructure.
+
+### 2. Cross-Device Synchronization & Loop Prevention
+- **Shared Workspace State (`StateSyncProvider`, `webSocketManager.ts`, `SyncEventPublisher`)**:
+  - Synchronizes route, selected restaurant, menu category/tab, cart item IDs & quantities, checkout step & address ID, search query, and UI context.
+  - `StateSyncService.captureState`, `SyncService.pushOperations`, and `ConflictResolutionService.resolveConflict` publish real-time envelopes containing updated `stateData` and authoritative `liveCart`.
+  - Incoming WebSocket updates validate monotonic versions (`version >= serverVersion`), ignore own-session echoes (`sourceSessionId`), preserve active `/checkout` workflows, update `lastCapturedSignatureRef` before React state updates to avoid rebroadcast loops, and persist accepted state to IndexedDB (`ChatakeDarStateSync`).
+- **REST Recovery Fallback**: Background heartbeats (`POST /api/sync/heartbeat` every 20s) and WebSocket reconnect handlers detect missed server versions and pull authoritative snapshots via `GET /api/sync/workspace/{workspaceId}` or `GET /api/sync/pull`.
+
+### 3. Workspace Version Management & Conflict Detection
+- **Version-Based Optimistic Validation (`ConflictDetectionService`)**:
+  - Evaluates stale writes on `POST /api/state/capture`, STOMP `/app/state/update`, `POST /api/sync/push`, and `CartController` mutations (via optional `X-Workspace-Base-Version`, `X-Device-Session-Id`, `X-Device-Label` headers).
+  - Reconstructs `baseState` (at client's base version) and `serverState` (at latest server version) and computes field-level diffs.
+  - **Independent Non-Conflicting Changes**: When only non-overlapping navigation/UI fields changed (with no restaurant, cart, or checkout conflicts), `ConflictDetectionService` auto-merges safely and creates a new version without interrupting an active `/checkout`.
+  - **Incompatible / Cart Conflicts**: Persists a `workspace_conflicts` (`WorkspaceConflict`) record with `OPEN` status, field-by-field comparison (`baseValue`, `localValue`, `serverValue`), safe `availableStrategies`, returns HTTP `409 Conflict` with conflict details, and pushes `CONFLICT_DETECTED` to `/user/queue/sync`.
+
+### 4. Conflict Resolution Strategies & Interface (`/sync-conflicts`)
+- **UI (`SyncConflictsPage.tsx`, `SyncNotificationBanner.tsx`)**: Displays detected conflicts, source device/session label, local vs. server versions and timestamps, field-level diff table, safe strategy buttons, and resolution history.
+- **Strategies (`ConflictResolutionService`)**:
+  - `KEEP_SERVER` — Converges on the latest authoritative server state and reconciles PostgreSQL cart.
+  - `KEEP_LOCAL` — Applies the user's local working state/quantities after validating restaurant, item availability, and address ownership.
+  - `MERGE_COMPATIBLE` — Offered only when both states share the same restaurant (or one cart is empty). Merges non-overlapping fields and resolves cart quantities deterministically: preserves single-side edits and uses `Math.max(serverQty, localQty)` when both devices modified the same item.
+  - **Order Safety**: Resolution reconciles `carts`/`cart_items` and creates a new `FULL` workspace version while strictly enforcing `checkout.completed = false` (never executing orders or payments).
+
+### 5. Active Device / Session Visibility
+- **`ActiveDeviceSession` (`active_device_sessions` table) & `ActiveDeviceSessionService`**:
+  - Tracks authenticated sessions per user with sanitized device labels (`Edge on Windows`, etc.), connection status (`CONNECTED`, `ONLINE`, `DISCONNECTED`, `EXPIRED`), last route, last known version, and activity timestamps.
+  - Serializes concurrent WebSocket + heartbeat upserts per `sessionId`, prevents cross-account session hijacking (`403`), masks other devices' full session IDs, expires inactive sessions after 120s TTL, and renders `ActiveDevicesPanel` on `/sync-status` and `/sync-conflicts` plus an active device badge in `Navbar.tsx`.
+
+### 6. Day 4 APIs Added or Extended
+- `GET /api/sync/devices` — List active/recent sessions for the authenticated user.
+- `POST /api/sync/heartbeat` — Record session heartbeat, return active devices, workspace version, and open conflict count.
+- `GET /api/sync/conflicts` — List unresolved (or all with `?includeResolved=true`) conflicts for the authenticated user.
+- `GET /api/sync/conflicts/{id}` — Inspect a specific owned conflict (`403` on cross-user access).
+- `POST /api/sync/conflicts/{id}/resolve` — Resolve a conflict with `KEEP_SERVER`, `KEEP_LOCAL`, or `MERGE_COMPATIBLE`, persist new version, record `CONFLICT_RESOLVED` in `sync_operations`, and broadcast via WebSocket.
+- `GET /api/sync/workspace/{workspaceId}` — Fetch authorized workspace state, live cart, addresses, and active devices (`403` on cross-user access).
+- Extended `POST /api/state/capture`, `POST /api/sync/push`, and `/api/cart/**` with optional session tracking, conflict creation on stale writes, and real-time WebSocket broadcasts.
+
+### 7. Visual Image Audit & Media Fixes
+- Audited all 9 UI pages, all 8 restaurants, 6 Home categories, and all 44 menu items in live headless Edge renders:
+  - Fixed 2 broken (`404`) Unsplash image URLs (`Paneer Tikka`, `Tandoori Malai Chaap`, `Chai Shai & Samosa`, `Kulhad Masala Chai`, `Sweet Punjabi Lassi`, `Beverages` category) and replaced mismatched/duplicated Unsplash URLs (including `photo-1599488615731-7e5c2823ff28` which rendered non-food images across sweets/desserts).
+  - Mapped every restaurant, Home category, and all 44 food items to verified dish-accurate static images under `/images/food/` (served from Spring Boot `static/images/food/` and `frontend/public/images/food/` for offline Service Worker compatibility).
+  - Added reusable `<FoodImage />` component with `/images/food/fallback-food.svg` fallback handling, responsive `object-cover` framing, and item thumbnails on `/checkout` and `/orders/:id`.
+
+### 8. Verification & Testing Performed
+- **Backend Unit Tests (`mvn test -f backend/pom.xml`)**: **11/11 passed** (`AuthServiceOtpTest` 2/2, `CrossDeviceSyncTest` 4/4 covering conflict detection, deterministic merge resolution, auto-merge of independent edits, WebSocket JWT/workspace ownership enforcement, and session tracking; `StateSyncEngineTest` 3/3; `SyncServiceTest` 2/2).
+- **Frontend Production Build (`npm --prefix frontend run build`)**: TypeScript (`tsc`) + Vite production build passed with 0 errors.
+- **Two-Profile Real Browser & API E2E (`test_day4_e2e.mjs`)**: Verified `401` unauthenticated REST guards, `403` cross-user workspace isolation, WebSocket rejection for unauthenticated/cross-user subscriptions, two separate Microsoft Edge profiles (Profile A & Profile B) logging into the same account, working-state restoration to `/checkout`, live cart update delivery across devices without page refresh, automatic conflict detection on simultaneous/stale modification, resolution on `/sync-conflicts` via `MERGE_COMPATIBLE`, convergence across both browser profiles, browser refresh recovery, zero unintended order placement, and 0 console/runtime errors.
+- **Visual Audit (`audit_full.mjs`)**: Verified `0` broken images across all 17 desktop (`1280px`) and mobile (`390px`) page/restaurant views and `0` console errors.
+
+### 9. Known Limitations (Day 4 Scope)
+- Cross-device real-time messaging uses Spring's single-node in-memory STOMP broker (horizontal multi-node fan-out with Redis/RabbitMQ STOMP relay is outside Day 4 scope).
+- Time-travel history scrubbing, AI-assisted conflict resolution, and real payment gateway integration remain outside Day 4 scope.

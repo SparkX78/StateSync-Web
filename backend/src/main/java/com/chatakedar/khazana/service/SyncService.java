@@ -47,6 +47,19 @@ public class SyncService {
     @Value("${statesync.default-workspace-key:chatakedar-web}")
     private String defaultWorkspaceKey = "chatakedar-web";
 
+    private ConflictDetectionService conflictDetectionService;
+    private SyncEventPublisher syncEventPublisher;
+
+    @Autowired(required = false)
+    public void setConflictDetectionService(ConflictDetectionService conflictDetectionService) {
+        this.conflictDetectionService = conflictDetectionService;
+    }
+
+    @Autowired(required = false)
+    public void setSyncEventPublisher(SyncEventPublisher syncEventPublisher) {
+        this.syncEventPublisher = syncEventPublisher;
+    }
+
     @Autowired
     public SyncService(WorkspaceStateRepository workspaceStateRepository,
                        StateSnapshotRepository stateSnapshotRepository,
@@ -221,8 +234,108 @@ public class SyncService {
         response.setConflictCount(conflictCount);
         response.setSyncedAt(now);
         response.setResults(results);
-        response.setLiveCart(cartService.getCartForUser(user.getEmail()));
+        CartDTO liveCart = cartService.getCartForUser(user.getEmail());
+        response.setLiveCart(liveCart);
+
+        if (conflictCount > 0 && conflictDetectionService != null) {
+            Map<String, Object> localSnapshot = request.getLocalState();
+            if (localSnapshot == null) {
+                Map<String, Object> baseForSynth = Collections.emptyMap();
+                if (request.getLastKnownServerVersion() != null && request.getLastKnownServerVersion() > 0) {
+                    try {
+                        baseForSynth = stateSyncService.reconstructStateAtVersion(
+                                refreshedWorkspace.getId(), request.getLastKnownServerVersion()
+                        );
+                    } catch (Exception ignored) {
+                        baseForSynth = Collections.emptyMap();
+                    }
+                }
+                if (baseForSynth.isEmpty() && refreshedWorkspace.getCurrentVersion() > 0) {
+                    baseForSynth = stateSyncService.reconstructStateAtVersion(
+                            refreshedWorkspace.getId(), refreshedWorkspace.getCurrentVersion()
+                    );
+                }
+                localSnapshot = extractLocalStateFromOps(request.getOperations(), baseForSynth);
+            }
+            if (localSnapshot != null && !localSnapshot.isEmpty()) {
+                WorkspaceConflictDTO conflictDTO = conflictDetectionService.createConflictFromExternalPayload(
+                        user.getEmail(),
+                        workspaceKey,
+                        request.getLastKnownServerVersion(),
+                        localSnapshot,
+                        request.getSessionId(),
+                        request.getDeviceLabel()
+                );
+                response.setConflict(conflictDTO);
+            }
+        } else if (processedCount > 0 && syncEventPublisher != null && refreshedWorkspace.getCurrentVersion() > 0) {
+            try {
+                Map<String, Object> latestState = stateSyncService.reconstructStateAtVersion(
+                        refreshedWorkspace.getId(), refreshedWorkspace.getCurrentVersion()
+                );
+                syncEventPublisher.publishWorkspaceUpdated(
+                        user,
+                        refreshedWorkspace,
+                        latestState,
+                        liveCart,
+                        request.getSessionId(),
+                        request.getDeviceLabel(),
+                        "OFFLINE_OPS_SYNCHRONIZED"
+                );
+            } catch (Exception ignored) {
+                // Non-fatal if snapshot was not yet created
+            }
+        }
+
         return response;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> extractLocalStateFromOps(List<SyncOperationItemRequest> ops, Map<String, Object> fallbackBase) {
+        if (ops == null) return fallbackBase;
+        for (int i = ops.size() - 1; i >= 0; i--) {
+            SyncOperationItemRequest op = ops.get(i);
+            if (op.getOperationPayload() != null && op.getOperationPayload().get("stateData") instanceof Map<?, ?> raw) {
+                return stateDiffEngine.sanitizeAndCopy((Map<String, Object>) raw);
+            }
+        }
+        Map<String, Object> synthesized = stateDiffEngine.sanitizeAndCopy(fallbackBase);
+        Map<String, Object> ord = synthesized.get("ordering") instanceof Map<?, ?> rawOrd
+                ? (Map<String, Object>) rawOrd
+                : new LinkedHashMap<>();
+        synthesized.put("ordering", ord);
+        Map<String, Object> qtyMap = ord.get("itemQuantities") instanceof Map<?, ?> rawQty
+                ? new LinkedHashMap<>((Map<String, Object>) rawQty)
+                : new LinkedHashMap<>();
+        ord.put("itemQuantities", qtyMap);
+
+        for (SyncOperationItemRequest op : ops) {
+            String type = op.getOperationType() != null ? op.getOperationType().toUpperCase(Locale.ROOT) : "";
+            Map<String, Object> payload = op.getOperationPayload() != null ? op.getOperationPayload() : Collections.emptyMap();
+            Long menuItemId = extractLong(payload.get("menuItemId"));
+            Integer qty = extractInt(payload.get("quantity"));
+            switch (type) {
+                case "ADD_CART_ITEM" -> {
+                    if (menuItemId != null && qty != null && qty > 0) {
+                        int existing = extractInt(qtyMap.get(String.valueOf(menuItemId))) != null
+                                ? extractInt(qtyMap.get(String.valueOf(menuItemId))) : 0;
+                        qtyMap.put(String.valueOf(menuItemId), existing + qty);
+                    }
+                }
+                case "UPDATE_CART_ITEM" -> {
+                    if (menuItemId != null && qty != null) {
+                        if (qty <= 0) qtyMap.remove(String.valueOf(menuItemId));
+                        else qtyMap.put(String.valueOf(menuItemId), qty);
+                    }
+                }
+                case "REMOVE_CART_ITEM" -> {
+                    if (menuItemId != null) qtyMap.remove(String.valueOf(menuItemId));
+                }
+                case "CLEAR_CART" -> qtyMap.clear();
+                default -> { }
+            }
+        }
+        return synthesized;
     }
 
     private SyncOperationResultDTO executeSingleOperationIsolated(

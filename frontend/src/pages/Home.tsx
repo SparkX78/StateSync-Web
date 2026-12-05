@@ -3,32 +3,33 @@ import { ArrowRight, Search } from 'lucide-react';
 import { restaurantService } from '../services/restaurantService';
 import { Restaurant } from '../types';
 import { RestaurantCard } from '../components/RestaurantCard';
+import { FoodImage } from '../components/FoodImage';
 import { useStateSync } from '../statesync/useStateSync';
 
 const CATEGORIES = [
   {
     name: 'North Indian',
-    image: 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?auto=format&fit=crop&w=300&q=80',
+    image: '/images/food/cat-north-indian.jpg',
   },
   {
     name: 'South Indian',
-    image: 'https://images.unsplash.com/photo-1610192244261-3f33de3f55e4?auto=format&fit=crop&w=300&q=80',
+    image: '/images/food/cat-south-indian.jpg',
   },
   {
     name: 'Street Food',
-    image: 'https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=300&q=80',
+    image: '/images/food/cat-street-food.jpg',
   },
   {
     name: 'Snacks',
-    image: 'https://images.unsplash.com/photo-1599488615731-7e5c2823ff28?auto=format&fit=crop&w=300&q=80',
+    image: '/images/food/cat-snacks.jpg',
   },
   {
     name: 'Desserts',
-    image: 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&w=300&q=80',
+    image: '/images/food/cat-desserts.jpg',
   },
   {
     name: 'Beverages',
-    image: 'https://images.unsplash.com/photo-1571934811356-5cc506b3a3ab?auto=format&fit=crop&w=300&q=80',
+    image: '/images/food/cat-beverages.jpg',
   },
 ];
 
@@ -91,8 +92,8 @@ export const Home: React.FC = () => {
       <section className="relative rounded-3xl overflow-hidden bg-[#2D1B0E] text-white shadow-xl min-h-[380px] sm:min-h-[440px] flex items-center">
         {/* Background Food Photography (Right side Biryani) */}
         <div className="absolute inset-0 z-0">
-          <img
-            src="https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=1600&q=85"
+          <FoodImage
+            src="/images/food/hero-biryani.jpg"
             alt="Delicious Biryani Pot"
             className="w-full h-full object-cover object-right md:object-center opacity-85"
           />
@@ -156,7 +157,7 @@ export const Home: React.FC = () => {
                       : 'border-2 border-[#EEEEEE] group-hover:border-[#F46A0B]'
                   }`}
                 >
-                  <img
+                  <FoodImage
                     src={cat.image}
                     alt={cat.name}
                     className="w-full h-full object-cover rounded-full"

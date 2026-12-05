@@ -40,6 +40,12 @@ public class GlobalExceptionHandler {
         if (ex.getCurrentVersion() != null) {
             data.put("currentVersion", ex.getCurrentVersion());
         }
+        if (ex.getConflictId() != null) {
+            data.put("conflictId", ex.getConflictId());
+        }
+        if (ex.getConflict() != null) {
+            data.put("conflict", ex.getConflict());
+        }
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(new ApiResponse<>(false, ex.getMessage(), data));
     }

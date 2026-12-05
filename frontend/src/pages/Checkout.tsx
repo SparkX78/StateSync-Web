@@ -6,6 +6,7 @@ import { addressService } from '../services/addressService';
 import { orderService } from '../services/orderService';
 import { Address, AddressRequest } from '../types';
 import { AddressCard } from '../components/AddressCard';
+import { FoodImage } from '../components/FoodImage';
 import { useStateSync } from '../statesync/useStateSync';
 import { CheckoutStep } from '../statesync/stateTypes';
 
@@ -363,14 +364,11 @@ export const Checkout: React.FC = () => {
 
             {/* Restaurant miniature */}
             <div className="flex items-center gap-3 pb-3 border-b border-[#EEEEEE]">
-              <div className="w-10 h-10 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0">
-                <img
-                  src={
-                    cart.restaurantImageUrl ||
-                    'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=400&q=80'
-                  }
-                  alt={cart.restaurantName}
-                  className="w-full h-full object-cover"
+              <div className="w-10 h-10 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0 border border-[#F3F3F3]">
+                <FoodImage
+                  src={cart.restaurantImageUrl}
+                  alt={cart.restaurantName || 'Restaurant'}
+                  className="w-full h-full object-cover object-center"
                 />
               </div>
               <div className="flex-1">
@@ -381,6 +379,28 @@ export const Checkout: React.FC = () => {
                   {cart.totalItems} items
                 </p>
               </div>
+            </div>
+
+            {/* Cart Items Thumbnail Snapshot */}
+            <div className="space-y-2.5 max-h-48 overflow-y-auto pr-1 pb-2 border-b border-[#EEEEEE]">
+              {cart.items.map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-2.5 text-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-lg overflow-hidden bg-gray-100 flex-shrink-0 border border-[#F3F3F3]">
+                      <FoodImage
+                        src={item.imageUrl}
+                        alt={item.itemName}
+                        className="w-full h-full object-cover object-center"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#202020] truncate">{item.itemName}</p>
+                      <p className="text-[11px] text-[#777777]">Qty: {item.quantity}</p>
+                    </div>
+                  </div>
+                  <span className="font-bold text-[#202020] flex-shrink-0">₹{item.subtotal}</span>
+                </div>
+              ))}
             </div>
 
             {/* Item Total, Delivery Fee, Grand Total */}

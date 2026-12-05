@@ -1,5 +1,5 @@
 /* eslint-disable no-restricted-globals */
-const CACHE_VERSION = 'v3-day3';
+const CACHE_VERSION = 'v4-day4';
 const SHELL_CACHE = `chatakedar-shell-${CACHE_VERSION}`;
 const ASSET_CACHE = `chatakedar-assets-${CACHE_VERSION}`;
 const API_CACHE = `chatakedar-api-${CACHE_VERSION}`;
@@ -88,6 +88,11 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return;
+  }
+
+  // Never intercept WebSocket handshake or STOMP endpoints
+  if (url.origin === self.location.origin && url.pathname.startsWith('/ws')) {
     return;
   }
 

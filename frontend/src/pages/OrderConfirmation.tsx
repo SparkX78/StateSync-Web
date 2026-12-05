@@ -4,6 +4,7 @@ import { Check, Sparkles, Clock, MapPin, Receipt, ArrowRight, X } from 'lucide-r
 import { orderService } from '../services/orderService';
 import { Order } from '../types';
 import { useStateSync } from '../statesync/useStateSync';
+import { FoodImage } from '../components/FoodImage';
 
 export const OrderConfirmation: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -80,20 +81,62 @@ export const OrderConfirmation: React.FC = () => {
       </div>
 
       {/* Info Card matching Screen 5 */}
-      <div className="bg-white rounded-3xl border border-[#EEEEEE] p-6 shadow-sm grid grid-cols-2 divide-x divide-[#EEEEEE]">
-        <div className="px-3">
-          <span className="text-xs text-[#777777] block font-medium">Order ID</span>
-          <span className="text-base sm:text-lg font-extrabold text-[#202020] mt-1 block">
-            {order.orderCode}
-          </span>
+      <div className="bg-white rounded-3xl border border-[#EEEEEE] p-6 shadow-sm space-y-5 text-left">
+        <div className="flex items-center gap-3 pb-4 border-b border-[#EEEEEE]">
+          <div className="w-12 h-12 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0 border border-[#F3F3F3]">
+            <FoodImage
+              src={order.restaurantImageUrl}
+              alt={order.restaurantName}
+              className="w-full h-full object-cover object-center"
+            />
+          </div>
+          <div className="flex-1">
+            <h3 className="font-extrabold text-sm text-[#202020]">{order.restaurantName}</h3>
+            <p className="text-xs text-[#777777]">
+              {order.items?.length || order.totalItems || 1} dish(es) • Grand Total ₹{order.grandTotal}
+            </p>
+          </div>
         </div>
 
-        <div className="px-3">
-          <span className="text-xs text-[#777777] block font-medium">Estimated Delivery</span>
-          <span className="text-base sm:text-lg font-extrabold text-[#202020] mt-1 block">
-            {order.estimatedDeliveryTime || '30 – 40 min'}
-          </span>
+        <div className="grid grid-cols-2 divide-x divide-[#EEEEEE] text-center">
+          <div className="px-3">
+            <span className="text-xs text-[#777777] block font-medium">Order ID</span>
+            <span className="text-base sm:text-lg font-extrabold text-[#202020] mt-1 block">
+              {order.orderCode}
+            </span>
+          </div>
+
+          <div className="px-3">
+            <span className="text-xs text-[#777777] block font-medium">Estimated Delivery</span>
+            <span className="text-base sm:text-lg font-extrabold text-[#202020] mt-1 block">
+              {order.estimatedDeliveryTime || '30 – 40 min'}
+            </span>
+          </div>
         </div>
+
+        {order.items && order.items.length > 0 && (
+          <div className="border-t border-[#EEEEEE] pt-4 space-y-2.5">
+            {order.items.map((it) => (
+              <div key={it.id} className="flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-lg overflow-hidden bg-gray-100 flex-shrink-0 border border-[#F3F3F3]">
+                    <FoodImage
+                      src={it.imageUrl}
+                      alt={it.itemName}
+                      className="w-full h-full object-cover object-center"
+                    />
+                  </div>
+                  <span className="text-[#202020] font-semibold truncate">
+                    {it.itemName} × {it.quantity}
+                  </span>
+                </div>
+                <span className="font-bold text-[#202020] flex-shrink-0">
+                  ₹{it.subtotal || it.price * it.quantity}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Action Buttons matching Screen 5 */}
@@ -175,11 +218,20 @@ export const OrderConfirmation: React.FC = () => {
               <h4 className="font-bold text-xs text-[#202020] uppercase tracking-wider">Ordered Items</h4>
               <div className="divide-y divide-[#EEEEEE] border border-[#EEEEEE] rounded-2xl p-3">
                 {order.items?.map((it) => (
-                  <div key={it.id} className="py-2 flex items-center justify-between text-xs">
-                    <span className="text-[#202020] font-medium">
-                      {it.itemName} × {it.quantity}
-                    </span>
-                    <span className="font-bold text-[#202020]">₹{it.subtotal || it.price * it.quantity}</span>
+                  <div key={it.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-lg overflow-hidden bg-gray-100 flex-shrink-0">
+                        <FoodImage
+                          src={it.imageUrl}
+                          alt={it.itemName}
+                          className="w-full h-full object-cover object-center"
+                        />
+                      </div>
+                      <span className="text-[#202020] font-medium truncate">
+                        {it.itemName} × {it.quantity}
+                      </span>
+                    </div>
+                    <span className="font-bold text-[#202020] flex-shrink-0">₹{it.subtotal || it.price * it.quantity}</span>
                   </div>
                 ))}
                 <div className="pt-2 flex items-center justify-between text-xs font-bold text-[#202020]">

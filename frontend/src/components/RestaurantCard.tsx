@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Star, Clock, Bike } from 'lucide-react';
 import { Restaurant } from '../types';
+import { FoodImage } from './FoodImage';
 
 interface RestaurantCardProps {
   restaurant: Restaurant;
@@ -17,10 +18,10 @@ export const RestaurantCard: React.FC<RestaurantCardProps> = ({ restaurant }) =>
     >
       {/* Restaurant Image */}
       <div className="relative aspect-[16/10] overflow-hidden bg-gray-100">
-        <img
+        <FoodImage
           src={restaurant.imageUrl}
           alt={restaurant.name}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
           loading="lazy"
         />
         {!restaurant.isOpen && (

@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { ShoppingCart, ArrowRight, UtensilsCrossed, Trash2 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { CartItem } from '../components/CartItem';
+import { FoodImage } from '../components/FoodImage';
 
 export const Cart: React.FC = () => {
   const { cart, loading, updateQuantity, removeItem, clearCart } = useCart();
@@ -74,14 +75,11 @@ export const Cart: React.FC = () => {
           {/* Restaurant Header */}
           <div className="flex items-center justify-between pb-4 border-b border-[#EEEEEE]">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0">
-                <img
-                  src={
-                    cart.restaurantImageUrl ||
-                    'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=400&q=80'
-                  }
-                  alt={cart.restaurantName}
-                  className="w-full h-full object-cover"
+              <div className="w-12 h-12 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0 border border-[#F3F3F3]">
+                <FoodImage
+                  src={cart.restaurantImageUrl}
+                  alt={cart.restaurantName || 'Restaurant'}
+                  className="w-full h-full object-cover object-center"
                 />
               </div>
               <div>

@@ -17,6 +17,7 @@ public class SyncPushResponse {
     private LocalDateTime syncedAt;
     private List<SyncOperationResultDTO> results;
     private CartDTO liveCart;
+    private WorkspaceConflictDTO conflict;
 
     public Long getWorkspaceId() {
         return workspaceId;
@@ -104,5 +105,13 @@ public class SyncPushResponse {
 
     public void setLiveCart(CartDTO liveCart) {
         this.liveCart = liveCart;
+    }
+
+    public WorkspaceConflictDTO getConflict() {
+        return conflict;
+    }
+
+    public void setConflict(WorkspaceConflictDTO conflict) {
+        this.conflict = conflict;
     }
 }

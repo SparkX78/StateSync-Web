@@ -3,6 +3,7 @@ import { OtpResponse, User } from '../types';
 import { authService } from '../services/authService';
 import { connectivityService } from '../statesync/offline/connectivityService';
 import { browserRecovery } from '../statesync/recovery/browserRecovery';
+import { rotateSessionId, setKnownServerVersion } from '../statesync/stateCapture';
 
 interface AuthContextType {
   user: User | null;
@@ -49,6 +50,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     browserRecovery.clearTabNotificationFlag();
+    rotateSessionId();
+    setKnownServerVersion(0);
   }, []);
 
   useEffect(() => {

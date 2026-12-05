@@ -4,6 +4,7 @@ import { Star, Clock, Bike, ChevronRight, AlertCircle, ShoppingBag } from 'lucid
 import { restaurantService } from '../services/restaurantService';
 import { Restaurant, MenuItem } from '../types';
 import { FoodItemCard } from '../components/FoodItemCard';
+import { FoodImage } from '../components/FoodImage';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { useStateSync } from '../statesync/useStateSync';
@@ -143,10 +144,10 @@ export const RestaurantDetails: React.FC = () => {
 
       {/* Restaurant Header Banner Card */}
       <div className="relative rounded-3xl overflow-hidden bg-[#2D1B0E] text-white shadow-card min-h-[220px] sm:min-h-[260px] flex items-end">
-        <img
+        <FoodImage
           src={restaurant.imageUrl}
           alt={restaurant.name}
-          className="absolute inset-0 w-full h-full object-cover opacity-75"
+          className="absolute inset-0 w-full h-full object-cover object-center opacity-75"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent"></div>
 

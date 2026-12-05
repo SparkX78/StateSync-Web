@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, Minus, Trash2 } from 'lucide-react';
 import { CartItem as CartItemType } from '../types';
+import { FoodImage } from './FoodImage';
 
 interface CartItemProps {
   item: CartItemType;
@@ -14,11 +15,11 @@ export const CartItem: React.FC<CartItemProps> = ({ item, onUpdateQuantity, onRe
       
       {/* Left Thumbnail & Info */}
       <div className="flex items-center gap-3 sm:gap-4 flex-1">
-        <div className="w-16 h-16 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0">
-          <img
+        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0 border border-[#F3F3F3]">
+          <FoodImage
             src={item.imageUrl}
             alt={item.itemName}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover object-center"
           />
         </div>
         <div>

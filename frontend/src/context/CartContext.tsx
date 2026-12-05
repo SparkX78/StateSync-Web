@@ -138,6 +138,18 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const msg = err.response?.data?.message || err.message || '';
+      if (err.response?.status === 409 && err.response?.data?.data?.conflict) {
+        window.dispatchEvent(
+          new CustomEvent('statesync:conflict-detected', {
+            detail: {
+              conflict: err.response.data.data.conflict,
+              currentVersion: err.response.data.data.currentVersion,
+              message: msg,
+            },
+          })
+        );
+        return { success: false, message: msg };
+      }
       if (msg.includes('CONFLICT_RESTAURANT') || msg.includes('another restaurant')) {
         return { success: false, conflict: true, message: msg };
       }
@@ -161,13 +173,23 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const updated = await cartService.updateQuantity(cartItemId, quantity);
       setCart(updated);
       await offlineCache.cacheUserCart(user.id, updated);
-    } catch (err) {
+    } catch (err: any) {
       if (connectivityService.isNetworkError(err)) {
         const res = await offlineManager.updateCartQuantityOffline(user.id, cartItemId, quantity);
         if (res.success && res.cart) {
           setCart(res.cart);
           notifyQueueChanged();
         }
+      } else if (err?.response?.status === 409 && err?.response?.data?.data?.conflict) {
+        window.dispatchEvent(
+          new CustomEvent('statesync:conflict-detected', {
+            detail: {
+              conflict: err.response.data.data.conflict,
+              currentVersion: err.response.data.data.currentVersion,
+              message: err.response.data.message,
+            },
+          })
+        );
       } else {
         console.error('Failed to update quantity', err);
       }
@@ -190,13 +212,23 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const updated = await cartService.removeItem(cartItemId);
       setCart(updated);
       await offlineCache.cacheUserCart(user.id, updated);
-    } catch (err) {
+    } catch (err: any) {
       if (connectivityService.isNetworkError(err)) {
         const res = await offlineManager.removeCartItemOffline(user.id, cartItemId);
         if (res.success && res.cart) {
           setCart(res.cart);
           notifyQueueChanged();
         }
+      } else if (err?.response?.status === 409 && err?.response?.data?.data?.conflict) {
+        window.dispatchEvent(
+          new CustomEvent('statesync:conflict-detected', {
+            detail: {
+              conflict: err.response.data.data.conflict,
+              currentVersion: err.response.data.data.currentVersion,
+              message: err.response.data.message,
+            },
+          })
+        );
       } else {
         console.error('Failed to remove item', err);
       }
@@ -219,13 +251,23 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const updated = await cartService.clearCart();
       setCart(updated);
       await offlineCache.cacheUserCart(user.id, updated);
-    } catch (err) {
+    } catch (err: any) {
       if (connectivityService.isNetworkError(err)) {
         const res = await offlineManager.clearCartOffline(user.id);
         if (res.success && res.cart) {
           setCart(res.cart);
           notifyQueueChanged();
         }
+      } else if (err?.response?.status === 409 && err?.response?.data?.data?.conflict) {
+        window.dispatchEvent(
+          new CustomEvent('statesync:conflict-detected', {
+            detail: {
+              conflict: err.response.data.data.conflict,
+              currentVersion: err.response.data.data.currentVersion,
+              message: err.response.data.message,
+            },
+          })
+        );
       } else {
         console.error('Failed to clear cart', err);
       }

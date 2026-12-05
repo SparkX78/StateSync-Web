@@ -9,6 +9,7 @@ import com.chatakedar.khazana.exception.ConflictException;
 import com.chatakedar.khazana.exception.ForbiddenException;
 import com.chatakedar.khazana.exception.ResourceNotFoundException;
 import com.chatakedar.khazana.repository.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -39,6 +40,10 @@ public class StateSyncService {
     @Value("${statesync.default-workspace-key:chatakedar-web}")
     private String defaultWorkspaceKey = "chatakedar-web";
 
+    private SyncEventPublisher syncEventPublisher;
+    private ActiveDeviceSessionService activeDeviceSessionService;
+
+    @Autowired
     public StateSyncService(WorkspaceStateRepository workspaceStateRepository,
                             StateSnapshotRepository stateSnapshotRepository,
                             StateChangeRepository stateChangeRepository,
@@ -57,6 +62,16 @@ public class StateSyncService {
         this.addressRepository = addressRepository;
         this.cartService = cartService;
         this.stateDiffEngine = stateDiffEngine;
+    }
+
+    @Autowired(required = false)
+    public void setSyncEventPublisher(SyncEventPublisher syncEventPublisher) {
+        this.syncEventPublisher = syncEventPublisher;
+    }
+
+    @Autowired(required = false)
+    public void setActiveDeviceSessionService(ActiveDeviceSessionService activeDeviceSessionService) {
+        this.activeDeviceSessionService = activeDeviceSessionService;
     }
 
     private User getAuthenticatedUser(String email) {
@@ -182,6 +197,35 @@ public class StateSyncService {
         workspace.setCurrentVersion(nextVersion);
         workspace.setLatestSnapshotId(savedSnapshot.getId());
         workspaceStateRepository.save(workspace);
+
+        if (activeDeviceSessionService != null && request.getSessionId() != null) {
+            String route = null;
+            if (sanitizedState.get("navigation") instanceof Map<?, ?> nav) {
+                Object r = nav.get("currentRoute");
+                if (r != null) route = String.valueOf(r);
+            }
+            activeDeviceSessionService.touchSessionFromStateUpdate(
+                    user, workspace, request.getSessionId(), request.getDeviceLabel(), route, nextVersion
+            );
+        }
+
+        if (syncEventPublisher != null) {
+            CartDTO liveCart = null;
+            try {
+                liveCart = cartService.getCartForUser(user.getEmail());
+            } catch (Exception ignored) {
+                // ignore if stub or unavailable
+            }
+            syncEventPublisher.publishWorkspaceUpdated(
+                    user,
+                    workspace,
+                    sanitizedState,
+                    liveCart,
+                    request.getSessionId(),
+                    request.getDeviceLabel(),
+                    captureReason
+            );
+        }
 
         return new CaptureStateResponse(
                 workspace.getId(),

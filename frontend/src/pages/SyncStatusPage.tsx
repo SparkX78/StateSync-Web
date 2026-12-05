@@ -13,9 +13,11 @@ import {
   Database,
   History,
   Layers,
+  AlertTriangle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStateSync } from '../statesync/useStateSync';
+import { ActiveDevicesPanel } from '../components/ActiveDevicesPanel';
 import {
   LocalSnapshotRecord,
   PendingOperationRecord,
@@ -29,6 +31,7 @@ export const SyncStatusPage: React.FC = () => {
   const { user } = useAuth();
   const {
     isOnline,
+    wsStatus,
     globalDisplayStatus,
     localVersion,
     serverVersion,
@@ -38,8 +41,11 @@ export const SyncStatusPage: React.FC = () => {
     failedCount,
     synchronizing,
     lastError,
+    activeDevices,
+    openConflicts,
     syncNow,
     refreshQueueCounts,
+    refreshDevices,
   } = useStateSync();
 
   const [operations, setOperations] = useState<PendingOperationRecord[]>([]);
@@ -136,7 +142,21 @@ export const SyncStatusPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/sync-conflicts"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 border text-xs font-bold rounded-xl transition-colors ${
+              openConflicts.length > 0
+                ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100'
+                : 'border-[#EEEEEE] hover:border-[#F46A0B] text-[#444444]'
+            }`}
+          >
+            <AlertTriangle className={`w-3.5 h-3.5 ${openConflicts.length > 0 ? 'text-red-600' : 'text-[#F46A0B]'}`} />
+            <span>
+              Conflicts{openConflicts.length > 0 ? ` (${openConflicts.length})` : ''}
+            </span>
+          </Link>
+
           <Link
             to="/state-history"
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 border border-[#EEEEEE] hover:border-[#F46A0B] text-xs font-bold text-[#444444] rounded-xl transition-colors"
@@ -187,6 +207,9 @@ export const SyncStatusPage: React.FC = () => {
           <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FFF4ED] text-[#F46A0B]">
             {globalDisplayStatus.replace(/_/g, ' ')}
           </span>
+          <p className="text-[11px] text-[#777777]">
+            WebSocket: <strong className="text-[#202020]">{wsStatus}</strong>
+          </p>
         </div>
 
         {/* Versions */}
@@ -244,6 +267,9 @@ export const SyncStatusPage: React.FC = () => {
           <span>{lastError || serverFetchError}</span>
         </div>
       )}
+
+      {/* Active Devices & Sessions */}
+      <ActiveDevicesPanel devices={activeDevices} onRefresh={() => void refreshDevices()} />
 
       {/* Pending & Failed Operations */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -1,6 +1,7 @@
 import { connectivityService } from '../offline/connectivityService';
 import { offlineCache } from '../offline/offlineCache';
 import { operationQueue } from '../offline/operationQueue';
+import { getDeviceLabel, getOrCreateSessionId } from '../stateCapture';
 import { buildWorkspaceId, PendingOperationRecord } from '../storage/databaseSchema';
 import { storageService } from '../storage/storageService';
 import { syncService } from './syncService';
@@ -67,6 +68,7 @@ export const syncManager = {
     let latestServerVersion = knownServerVersion;
     let lastSuccessfulSync = existingMeta?.lastSuccessfulSync ?? null;
     let errorMessage: string | undefined;
+    let pushRes: SyncPushResponse | null = null;
 
     if (pendingOps.length > 0) {
       // Mark as SYNCING in IndexedDB before network call
@@ -75,11 +77,13 @@ export const syncManager = {
         syncingOps.push(await operationQueue.updateOperationStatus(op, 'SYNCING'));
       }
 
-      let pushRes: SyncPushResponse | null = null;
       try {
         pushRes = await syncService.pushOperations({
           workspaceKey,
           lastKnownServerVersion: knownServerVersion,
+          sessionId: getOrCreateSessionId(),
+          deviceLabel: getDeviceLabel(),
+          localState: wsRecord?.currentState,
           operations: syncingOps.map((op) => ({
             operationId: op.operationId,
             operationType: op.operationType,
@@ -279,6 +283,7 @@ export const syncManager = {
         lastSuccessfulSync,
         pulledState: pullRes.stateData,
         liveCart: pullRes.liveCart,
+        conflict: pushRes?.conflict,
         errorMessage,
       };
     } catch (pullErr: any) {

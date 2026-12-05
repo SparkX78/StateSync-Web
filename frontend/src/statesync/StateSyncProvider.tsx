@@ -24,9 +24,11 @@ import {
   serializeWorkingState,
 } from './stateSerializer';
 import {
+  getDeviceLabel,
   getDismissedSnapshotId,
   getOrCreateSessionId,
   setDismissedSnapshotId,
+  setKnownServerVersion,
 } from './stateCapture';
 import {
   buildWorkspaceId,
@@ -34,21 +36,42 @@ import {
 } from './storage/databaseSchema';
 import { storageService } from './storage/storageService';
 import { connectivityService } from './offline/connectivityService';
+import { offlineCache } from './offline/offlineCache';
 import { operationQueue } from './offline/operationQueue';
 import { syncManager } from './sync/syncManager';
 import { syncService } from './sync/syncService';
+import {
+  DeviceSession,
+  ResolutionStrategy,
+  ResolveConflictResponse,
+  SyncEventMessage,
+  WebSocketConnectionState,
+  WorkspaceConflict,
+} from './sync/syncTypes';
+import { webSocketManager } from './realtime/webSocketManager';
 import {
   browserRecovery,
   RecoveredLocalSession,
 } from './recovery/browserRecovery';
 import { onServiceWorkerSyncMessage } from './swRegistration';
 
+export interface SyncToastNotification {
+  id: string;
+  type: 'info' | 'success' | 'conflict' | 'warning';
+  title: string;
+  message: string;
+  actionRoute?: string;
+  actionLabel?: string;
+}
+
 export interface StateSyncContextValue {
   syncStatus: SyncStatus;
   globalDisplayStatus: GlobalSyncDisplayStatus;
+  wsStatus: WebSocketConnectionState;
   isOnline: boolean;
   savingLocally: boolean;
   synchronizing: boolean;
+  workspaceId: number | null;
   currentVersion: number;
   localVersion: number;
   serverVersion: number;
@@ -63,6 +86,10 @@ export interface StateSyncContextValue {
   localRecoveryBannerOpen: boolean;
   localRecoveryInfo: RecoveredLocalSession | null;
   recoveryWarnings: string[];
+  activeDevices: DeviceSession[];
+  openConflicts: WorkspaceConflict[];
+  syncNotification: SyncToastNotification | null;
+  dismissSyncNotification: () => void;
   clearRecoveryWarnings: () => void;
   dismissLocalRecoveryBanner: () => void;
 
@@ -97,24 +124,34 @@ export interface StateSyncContextValue {
   recoverSnapshotById: (snapshotId: number, reason?: string) => Promise<RecoverStateResponse | null>;
   syncNow: (includeFailed?: boolean) => Promise<void>;
   refreshQueueCounts: () => Promise<void>;
+  refreshDevices: () => Promise<void>;
+  refreshConflicts: () => Promise<void>;
+  resolveConflictById: (
+    conflictId: number,
+    strategy: ResolutionStrategy,
+    notes?: string
+  ) => Promise<ResolveConflictResponse | null>;
 }
 
 export const StateSyncContext = createContext<StateSyncContextValue | undefined>(undefined);
 
 const WORKSPACE_KEY = 'chatakedar-web';
 const DEBOUNCE_MS = 750;
+const HEARTBEAT_INTERVAL_MS = 20000;
 
 export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const { user, token, isAuthenticated, loading: authLoading } = useAuth();
   const { cart, refreshCart } = useCart();
   const location = useLocation();
   const navigate = useNavigate();
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [wsStatus, setWsStatus] = useState<WebSocketConnectionState>('DISCONNECTED');
   const [isOnline, setIsOnline] = useState<boolean>(connectivityService.isOnline());
   const [savingLocally, setSavingLocally] = useState<boolean>(false);
   const [synchronizing, setSynchronizing] = useState<boolean>(false);
 
+  const [workspaceId, setWorkspaceId] = useState<number | null>(null);
   const [currentVersion, setCurrentVersion] = useState<number>(0);
   const [localVersion, setLocalVersion] = useState<number>(0);
   const [serverVersion, setServerVersion] = useState<number>(0);
@@ -131,6 +168,10 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [recoveryWarnings, setRecoveryWarnings] = useState<string[]>([]);
   const [recoveryCheckDone, setRecoveryCheckDone] = useState<boolean>(false);
 
+  const [activeDevices, setActiveDevices] = useState<DeviceSession[]>([]);
+  const [openConflicts, setOpenConflicts] = useState<WorkspaceConflict[]>([]);
+  const [syncNotification, setSyncNotification] = useState<SyncToastNotification | null>(null);
+
   // Tracked UI / ordering / checkout state
   const [selectedRestaurantId, setSelectedRestaurantId] = useState<number | null>(null);
   const [activeCategory, setActiveCategory] = useState<string>('All');
@@ -145,6 +186,8 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   // Refs for concurrency safety, debounce, and loop prevention
   const sessionIdRef = useRef<string>(getOrCreateSessionId());
+  const deviceLabelRef = useRef<string>(getDeviceLabel());
+  const workspaceIdRef = useRef<number | null>(null);
   const currentVersionRef = useRef<number>(0);
   const localVersionRef = useRef<number>(0);
   const serverVersionRef = useRef<number>(0);
@@ -159,7 +202,26 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const pendingScrollRestoreRef = useRef<number | null>(null);
   const scrollPosRef = useRef<number>(0);
   const prevOnlineRef = useRef<boolean>(connectivityService.isOnline());
+  const prevWsStatusRef = useRef<WebSocketConnectionState>('DISCONNECTED');
   const suppressAutoCaptureUntilPathRef = useRef<string | null>(null);
+  const pendingCountRef = useRef<number>(0);
+
+  useEffect(() => {
+    pendingCountRef.current = pendingCount;
+  }, [pendingCount]);
+
+  const updateServerVersionRefs = useCallback((ver: number, wsId?: number | null) => {
+    currentVersionRef.current = ver;
+    serverVersionRef.current = ver;
+    setCurrentVersion(ver);
+    setServerVersion(ver);
+    setKnownServerVersion(ver);
+    if (wsId && wsId > 0) {
+      workspaceIdRef.current = wsId;
+      setWorkspaceId(wsId);
+      webSocketManager.subscribeWorkspace(wsId);
+    }
+  }, []);
 
   // Track previous route cleanly
   useEffect(() => {
@@ -212,21 +274,47 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, [user]);
 
+  const refreshConflicts = useCallback(async () => {
+    if (!isAuthenticated || !user || !connectivityService.isOnline()) return;
+    try {
+      const list = await syncService.getConflicts(false);
+      setOpenConflicts(list);
+    } catch {
+      // ignore non-fatal conflict fetch errors
+    }
+  }, [isAuthenticated, user]);
+
+  const refreshDevices = useCallback(async () => {
+    if (!isAuthenticated || !user || !connectivityService.isOnline()) return;
+    try {
+      const list = await syncService.getDevices(sessionIdRef.current);
+      setActiveDevices(list);
+    } catch {
+      // ignore
+    }
+  }, [isAuthenticated, user]);
+
   // Reset in-memory StateSync cleanly on logout or account switch (preserving IndexedDB per userId!)
   const resetLocalSyncState = useCallback(() => {
+    webSocketManager.disconnect();
     if (pendingCaptureTimerRef.current) {
       window.clearTimeout(pendingCaptureTimerRef.current);
       pendingCaptureTimerRef.current = null;
     }
     inFlightRef.current = false;
     pendingQueuedRef.current = null;
+    workspaceIdRef.current = null;
     currentVersionRef.current = 0;
     localVersionRef.current = 0;
     serverVersionRef.current = 0;
     lastCapturedSignatureRef.current = '';
     lastLocalSignatureRef.current = '';
     suppressAutoCaptureUntilPathRef.current = null;
+    sessionIdRef.current = getOrCreateSessionId();
+    setKnownServerVersion(0);
 
+    setWorkspaceId(null);
+    setWsStatus('DISCONNECTED');
     setCurrentVersion(0);
     setLocalVersion(0);
     setServerVersion(0);
@@ -242,6 +330,9 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setLocalRecoveryInfo(null);
     setRecoveryWarnings([]);
     setRecoveryCheckDone(false);
+    setActiveDevices([]);
+    setOpenConflicts([]);
+    setSyncNotification(null);
     setSyncStatus('idle');
     setSelectedRestaurantId(null);
     setActiveCategory('All');
@@ -273,6 +364,119 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, []);
 
+  const applyAcceptedServerSnapshot = useCallback(
+    async (
+      stateData: WorkingStatePayload,
+      version: number,
+      wsId: number | undefined | null,
+      liveCart?: any,
+      options?: { allowNavigation?: boolean; forceNavigation?: boolean; forceClearSignature?: boolean }
+    ) => {
+      if (!user) return;
+      const sig = computeCoreSignature(stateData);
+      lastCapturedSignatureRef.current = sig;
+      lastLocalSignatureRef.current = sig;
+
+      updateServerVersionRefs(version, wsId);
+      const nextLocalVer = Math.max(localVersionRef.current, version);
+      localVersionRef.current = nextLocalVer;
+      setLocalVersion(nextLocalVer);
+      const nowIso = new Date().toISOString();
+      setLastSavedAt(nowIso);
+      setLastSuccessfulSync(nowIso);
+      setSyncStatus('saved');
+
+      applyWorkingStateToReact(stateData);
+
+      const wsStorageId = buildWorkspaceId(user.id, WORKSPACE_KEY);
+      await storageService.saveWorkspaceState({
+        workspaceId: wsStorageId,
+        userId: user.id,
+        workspaceKey: WORKSPACE_KEY,
+        currentState: stateData,
+        localVersion: nextLocalVer,
+        serverVersion: version,
+        updatedAt: nowIso,
+      });
+      await storageService.saveSyncMetadata({
+        workspaceId: wsStorageId,
+        userId: user.id,
+        lastSuccessfulSync: nowIso,
+        lastServerVersion: version,
+        lastLocalVersion: nextLocalVer,
+        syncStatus: 'ONLINE_SYNCED',
+        lastSyncError: null,
+        updatedAt: nowIso,
+      });
+
+      if (liveCart) {
+        await offlineCache.cacheUserCart(user.id, liveCart);
+        window.dispatchEvent(
+          new CustomEvent('statesync:cart-updated', {
+            detail: { userId: user.id, cart: liveCart },
+          })
+        );
+      } else {
+        await refreshCart();
+      }
+
+      if (options?.allowNavigation && stateData.navigation?.currentRoute) {
+        const targetRoute = stateData.navigation.currentRoute;
+        const currPath = currentRouteRef.current;
+        const protectedUserScreens = [
+          '/profile',
+          '/my-orders',
+          '/sync-conflicts',
+          '/sync-status',
+          '/state-history',
+        ];
+        const isOnProtectedScreen =
+          protectedUserScreens.some((p) => currPath.startsWith(p)) ||
+          currPath.startsWith('/orders/');
+        const wouldInterruptCheckout =
+          currPath === '/checkout' &&
+          targetRoute !== '/checkout' &&
+          Boolean(liveCart?.items?.length);
+        const canAutoNavigate =
+          currPath === '/' || options.forceNavigation === true;
+        if (
+          canAutoNavigate &&
+          !isOnProtectedScreen &&
+          !wouldInterruptCheckout &&
+          !isNonRestorableRoute(targetRoute) &&
+          !targetRoute.startsWith('/orders/') &&
+          currPath !== targetRoute
+        ) {
+          suppressAutoCaptureUntilPathRef.current = targetRoute;
+          navigate(targetRoute);
+        }
+      }
+    },
+    [user, updateServerVersionRefs, applyWorkingStateToReact, refreshCart, navigate]
+  );
+
+  const registerConflict = useCallback((conflict: WorkspaceConflict, customMessage?: string) => {
+    setOpenConflicts((prev) => {
+      const exists = prev.some((c) => c.id === conflict.id);
+      if (exists) {
+        return prev.map((c) => (c.id === conflict.id ? conflict : c));
+      }
+      return [conflict, ...prev];
+    });
+    setSyncStatus('error');
+    setLastError(customMessage || 'Synchronization conflict detected');
+    setSyncNotification({
+      id: `conflict_${conflict.id}_${Date.now()}`,
+      type: 'conflict',
+      title: 'Synchronization Conflict Detected',
+      message:
+        customMessage ||
+        `Local changes (v${conflict.localVersion}) conflict with server (v${conflict.serverVersion}). Review and resolve safely.`,
+      actionRoute: '/sync-conflicts',
+      actionLabel: 'Resolve Conflict',
+    });
+  }, []);
+
   const syncNow = useCallback(
     async (includeFailed: boolean = false) => {
       if (!isAuthenticated || !user) return;
@@ -290,22 +494,37 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           includeFailed,
         });
 
-        serverVersionRef.current = outcome.serverVersion;
-        currentVersionRef.current = outcome.serverVersion;
-        setServerVersion(outcome.serverVersion);
-        setCurrentVersion(outcome.serverVersion);
+        updateServerVersionRefs(outcome.serverVersion);
 
         if (outcome.lastSuccessfulSync) {
           setLastSuccessfulSync(outcome.lastSuccessfulSync);
           setLastSavedAt(outcome.lastSuccessfulSync);
         }
 
-        if (outcome.status === 'FAILED' || outcome.status === 'CONFLICT' || outcome.status === 'PARTIAL_SUCCESS') {
+        if (outcome.conflict) {
+          registerConflict(outcome.conflict, outcome.errorMessage);
+        } else if (
+          outcome.status === 'FAILED' ||
+          outcome.status === 'CONFLICT' ||
+          outcome.status === 'PARTIAL_SUCCESS'
+        ) {
           setSyncStatus('error');
           setLastError(outcome.errorMessage || 'Some operations failed to synchronize');
+          if (outcome.status === 'CONFLICT') {
+            void refreshConflicts();
+          }
         } else if (outcome.status === 'SUCCESS' || outcome.status === 'NO_OP') {
           setSyncStatus('saved');
           setLastError(null);
+          if (outcome.pulledState && outcome.status === 'SUCCESS') {
+            await applyAcceptedServerSnapshot(
+              outcome.pulledState,
+              outcome.serverVersion,
+              workspaceIdRef.current,
+              outcome.liveCart,
+              { allowNavigation: false }
+            );
+          }
         }
 
         await refreshQueueCounts();
@@ -326,8 +545,223 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setSynchronizing(false);
       }
     },
-    [isAuthenticated, user, refreshQueueCounts, refreshCart]
+    [
+      isAuthenticated,
+      user,
+      refreshQueueCounts,
+      refreshCart,
+      updateServerVersionRefs,
+      registerConflict,
+      refreshConflicts,
+      applyAcceptedServerSnapshot,
+    ]
   );
+
+  // Handle incoming real-time STOMP WebSocket events
+  const handleRealtimeEvent = useCallback(
+    async (event: SyncEventMessage) => {
+      if (!user) return;
+
+      if (event.eventType === 'CONFLICT_DETECTED') {
+        if (event.conflict) {
+          registerConflict(event.conflict, event.message);
+        } else {
+          void refreshConflicts();
+        }
+        return;
+      }
+
+      if (event.eventType === 'CONFLICT_RESOLVED') {
+        await operationQueue.clearConflictedOperations(user.id, WORKSPACE_KEY);
+        await refreshQueueCounts();
+        setOpenConflicts([]);
+        setLastError(null);
+        setSyncStatus('saved');
+        if (event.stateData && event.version !== undefined) {
+          await applyAcceptedServerSnapshot(
+            event.stateData,
+            event.version,
+            event.workspaceId,
+            event.liveCart,
+            { allowNavigation: true }
+          );
+        } else {
+          await refreshCart();
+        }
+        setSyncNotification({
+          id: `resolved_${Date.now()}`,
+          type: 'success',
+          title: 'Conflict Resolved',
+          message: event.message || `Workspace converged to v${event.version ?? serverVersionRef.current}.`,
+        });
+        return;
+      }
+
+      if (event.eventType === 'WORKSPACE_UPDATED') {
+        const incomingVersion = event.version ?? 0;
+        const isOwnEcho = event.sourceSessionId === sessionIdRef.current;
+
+        // Loop prevention & stale-version protection
+        if (incomingVersion < serverVersionRef.current) {
+          return;
+        }
+        if (isOwnEcho && incomingVersion <= serverVersionRef.current) {
+          return;
+        }
+
+        // If this tab initiated the write and already received the REST response, just sync refs cleanly
+        if (isOwnEcho) {
+          updateServerVersionRefs(incomingVersion, event.workspaceId);
+          return;
+        }
+
+        // If this device has unsaved queued offline operations, do not silently overwrite local edits
+        if (pendingCountRef.current > 0) {
+          void syncNow(false);
+          return;
+        }
+
+        if (event.stateData) {
+          await applyAcceptedServerSnapshot(
+            event.stateData,
+            incomingVersion,
+            event.workspaceId,
+            event.liveCart,
+            { allowNavigation: true }
+          );
+          setSyncNotification({
+            id: `ws_update_${incomingVersion}_${Date.now()}`,
+            type: 'info',
+            title: 'Synced Across Devices',
+            message: `Updated from ${event.sourceDeviceLabel || 'another device'} (v${incomingVersion})`,
+          });
+        }
+      }
+    },
+    [
+      user,
+      registerConflict,
+      refreshConflicts,
+      refreshQueueCounts,
+      applyAcceptedServerSnapshot,
+      refreshCart,
+      updateServerVersionRefs,
+      syncNow,
+    ]
+  );
+
+  // Listen to CartContext conflict events (409 on stale cart write)
+  useEffect(() => {
+    const onCartConflict = (e: Event) => {
+      const custom = e as CustomEvent<{
+        conflict?: WorkspaceConflict;
+        currentVersion?: number;
+        message?: string;
+      }>;
+      if (typeof custom.detail?.currentVersion === 'number') {
+        updateServerVersionRefs(custom.detail.currentVersion);
+      }
+      if (custom.detail?.conflict) {
+        registerConflict(custom.detail.conflict, custom.detail.message);
+      } else {
+        void refreshConflicts();
+      }
+    };
+    window.addEventListener('statesync:conflict-detected', onCartConflict);
+    return () => window.removeEventListener('statesync:conflict-detected', onCartConflict);
+  }, [updateServerVersionRefs, registerConflict, refreshConflicts]);
+
+  // Connect & maintain WebSocket connection when authenticated & online
+  useEffect(() => {
+    if (!isAuthenticated || !user || !token || !isOnline) {
+      webSocketManager.disconnect();
+      return;
+    }
+
+    webSocketManager.connect({
+      token,
+      sessionId: sessionIdRef.current,
+      deviceLabel: deviceLabelRef.current,
+      workspaceId: workspaceIdRef.current,
+      onStatusChange: (status) => {
+        setWsStatus(status);
+      },
+      onEvent: (event) => {
+        void handleRealtimeEvent(event);
+      },
+    });
+  }, [isAuthenticated, user, token, isOnline, handleRealtimeEvent]);
+
+  // Recover via REST when WebSocket reconnects after a drop
+  useEffect(() => {
+    const prev = prevWsStatusRef.current;
+    prevWsStatusRef.current = wsStatus;
+    if (
+      (prev === 'RECONNECTING' || prev === 'DISCONNECTED') &&
+      wsStatus === 'CONNECTED' &&
+      isAuthenticated &&
+      user &&
+      recoveryCheckDone
+    ) {
+      void syncNow(false);
+      void refreshConflicts();
+      void refreshDevices();
+    }
+  }, [wsStatus, isAuthenticated, user, recoveryCheckDone, syncNow, refreshConflicts, refreshDevices]);
+
+  // Periodic lightweight heartbeat & missed-update REST recovery
+  useEffect(() => {
+    if (!isAuthenticated || !user || !isOnline || !recoveryCheckDone) return;
+
+    const sendHeartbeat = async () => {
+      try {
+        const hb = await syncService.sendHeartbeat({
+          sessionId: sessionIdRef.current,
+          workspaceKey: WORKSPACE_KEY,
+          deviceLabel: deviceLabelRef.current,
+          lastRoute: currentRouteRef.current,
+          lastKnownVersion: serverVersionRef.current,
+          websocketConnected: webSocketManager.isConnected(),
+        });
+        setActiveDevices(hb.activeDevices || []);
+        if (hb.workspaceId && hb.workspaceId > 0) {
+          workspaceIdRef.current = hb.workspaceId;
+          setWorkspaceId(hb.workspaceId);
+          webSocketManager.subscribeWorkspace(hb.workspaceId);
+        }
+        if (hb.openConflictCount > 0) {
+          void refreshConflicts();
+        }
+        // Missed update recovery over REST if server version advanced beyond our local knowledge
+        if (
+          hb.serverVersion > serverVersionRef.current &&
+          pendingCountRef.current === 0 &&
+          hb.openConflictCount === 0 &&
+          hb.workspaceId
+        ) {
+          const snap = await syncService.getAuthorizedWorkspace(hb.workspaceId, sessionIdRef.current);
+          if (snap.stateData && snap.currentVersion > serverVersionRef.current) {
+            await applyAcceptedServerSnapshot(
+              snap.stateData,
+              snap.currentVersion,
+              snap.workspaceId,
+              snap.liveCart,
+              { allowNavigation: false }
+            );
+          }
+        }
+      } catch {
+        // non-fatal heartbeat failure
+      }
+    };
+
+    void sendHeartbeat();
+    const timer = window.setInterval(() => {
+      void sendHeartbeat();
+    }, HEARTBEAT_INTERVAL_MS);
+
+    return () => window.clearInterval(timer);
+  }, [isAuthenticated, user, isOnline, recoveryCheckDone, refreshConflicts, applyAcceptedServerSnapshot]);
 
   // Subscribe to connectivity changes & service worker background sync messages
   useEffect(() => {
@@ -390,11 +824,8 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (cancelled) return;
 
         localVersionRef.current = localRecovery.localVersion;
-        serverVersionRef.current = localRecovery.serverVersion;
-        currentVersionRef.current = localRecovery.serverVersion;
+        updateServerVersionRefs(localRecovery.serverVersion);
         setLocalVersion(localRecovery.localVersion);
-        setServerVersion(localRecovery.serverVersion);
-        setCurrentVersion(localRecovery.serverVersion);
         setLastLocalSaveAt(localRecovery.lastLocalSaveAt);
         setLastSuccessfulSync(localRecovery.lastSuccessfulSync);
         setPendingCount(localRecovery.pendingCount);
@@ -424,7 +855,7 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           }
         }
 
-        // If online, sync pending operations or check Day 2 server state
+        // If online, sync pending operations or restore cross-device server state
         if (connectivityService.isOnline()) {
           if (localRecovery.pendingCount > 0) {
             await syncNow(false);
@@ -433,10 +864,7 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             if (cancelled) return;
 
             setLatestPersisted(latest);
-            currentVersionRef.current = latest.currentVersion || 0;
-            serverVersionRef.current = latest.currentVersion || 0;
-            setCurrentVersion(latest.currentVersion || 0);
-            setServerVersion(latest.currentVersion || 0);
+            updateServerVersionRefs(latest.currentVersion || 0, latest.workspaceId);
             if (latest.lastUpdatedAt) {
               setLastSavedAt(latest.lastUpdatedAt);
             }
@@ -458,7 +886,8 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               latest.latestSnapshotId !== dismissedId &&
               isMeaningfulRestorableState(latest.stateData) &&
               !location.pathname.startsWith('/state-history') &&
-              !location.pathname.startsWith('/sync-status');
+              !location.pathname.startsWith('/sync-status') &&
+              !location.pathname.startsWith('/sync-conflicts');
 
             if (shouldPrompt) {
               setSyncStatus('recovery_available');
@@ -467,26 +896,35 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               lastCapturedSignatureRef.current = computeCoreSignature(latest.stateData);
             }
           } else {
-            // Online with recovered local state and 0 pending: reconcile with server pull
+            // Online with recovered local state and 0 pending: pull latest cross-device server state
             try {
               const pullRes = await syncService.pullChanges(
                 WORKSPACE_KEY,
                 localRecovery.serverVersion
               );
               if (!cancelled) {
-                serverVersionRef.current = pullRes.serverVersion;
-                currentVersionRef.current = pullRes.serverVersion;
-                setServerVersion(pullRes.serverVersion);
-                setCurrentVersion(pullRes.serverVersion);
+                updateServerVersionRefs(pullRes.serverVersion, pullRes.workspaceId);
                 if (pullRes.lastSyncedAt) {
                   setLastSuccessfulSync(pullRes.lastSyncedAt);
                 }
-                setSyncStatus('saved');
+                if (pullRes.hasChanges && pullRes.stateData) {
+                  await applyAcceptedServerSnapshot(
+                    pullRes.stateData,
+                    pullRes.serverVersion,
+                    pullRes.workspaceId,
+                    pullRes.liveCart,
+                    { allowNavigation: true }
+                  );
+                } else {
+                  setSyncStatus('saved');
+                }
               }
             } catch {
               // ignore pull error if network dropped
             }
           }
+
+          await refreshConflicts();
         }
       } catch (err) {
         if (!cancelled) {
@@ -510,9 +948,12 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     recoveryCheckDone,
     resetLocalSyncState,
     applyWorkingStateToReact,
+    applyAcceptedServerSnapshot,
+    updateServerVersionRefs,
     location.pathname,
     navigate,
     syncNow,
+    refreshConflicts,
   ]);
 
   const buildCurrentPayload = useCallback(
@@ -657,13 +1098,12 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           expectedVersion: serverVersionRef.current,
           captureReason: reason,
           forceCheckpoint: force,
+          sessionId: sessionIdRef.current,
+          deviceLabel: deviceLabelRef.current,
           stateData: payload,
         });
 
-        currentVersionRef.current = res.version;
-        serverVersionRef.current = res.version;
-        setCurrentVersion(res.version);
-        setServerVersion(res.version);
+        updateServerVersionRefs(res.version, res.workspaceId);
         lastCapturedSignatureRef.current = signature;
         setLastSavedAt(res.createdAt);
         setLastSuccessfulSync(res.createdAt);
@@ -706,16 +1146,18 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           lastCapturedSignatureRef.current = signature;
           await refreshQueueCounts();
         } else if (err.response?.status === 409) {
+          const conflictData = err.response?.data?.data?.conflict as WorkspaceConflict | undefined;
           const srvVer = err.response?.data?.data?.currentVersion;
           if (typeof srvVer === 'number') {
-            currentVersionRef.current = srvVer;
-            serverVersionRef.current = srvVer;
-            setCurrentVersion(srvVer);
-            setServerVersion(srvVer);
+            updateServerVersionRefs(srvVer);
           }
-          setSyncStatus('error');
-          setLastError('State conflict resolved with server version; retry pending.');
-          pendingQueuedRef.current = { reason, force };
+          if (conflictData) {
+            registerConflict(conflictData, err.response?.data?.message);
+          } else {
+            setSyncStatus('error');
+            setLastError('State conflict detected with server version; please review conflicts.');
+            void refreshConflicts();
+          }
         } else {
           setSyncStatus('error');
           setLastError(err.response?.data?.message || 'Failed to persist working state');
@@ -731,7 +1173,17 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       }
     },
-    [isAuthenticated, user, location.pathname, buildCurrentPayload, refreshQueueCounts, syncNow]
+    [
+      isAuthenticated,
+      user,
+      location.pathname,
+      buildCurrentPayload,
+      refreshQueueCounts,
+      syncNow,
+      updateServerVersionRefs,
+      registerConflict,
+      refreshConflicts,
+    ]
   );
 
   // Automatic debounced capture when tracked state changes
@@ -898,27 +1350,81 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setSyncStatus('idle');
   }, [latestPersisted]);
 
+  const resolveConflictById = useCallback(
+    async (
+      conflictId: number,
+      strategy: ResolutionStrategy,
+      notes?: string
+    ): Promise<ResolveConflictResponse | null> => {
+      if (!user) return null;
+      try {
+        setSynchronizing(true);
+        setLastError(null);
+        const res = await syncService.resolveConflict(conflictId, {
+          strategy,
+          sessionId: sessionIdRef.current,
+          notes,
+        });
+
+        await operationQueue.clearConflictedOperations(user.id, WORKSPACE_KEY);
+        await refreshQueueCounts();
+
+        await applyAcceptedServerSnapshot(
+          res.resolvedState,
+          res.resolvedVersion,
+          res.workspaceId,
+          res.liveCart,
+          { allowNavigation: true }
+        );
+
+        await refreshConflicts();
+        setSyncNotification({
+          id: `resolved_${conflictId}_${Date.now()}`,
+          type: 'success',
+          title: 'Conflict Resolved',
+          message: res.message,
+        });
+        return res;
+      } catch (err: any) {
+        setSyncStatus('error');
+        setLastError(err?.response?.data?.message || 'Failed to resolve conflict');
+        return null;
+      } finally {
+        setSynchronizing(false);
+      }
+    },
+    [user, refreshQueueCounts, applyAcceptedServerSnapshot, refreshConflicts]
+  );
+
   const dismissLocalRecoveryBanner = useCallback(() => {
     setLocalRecoveryBannerOpen(false);
+  }, []);
+
+  const dismissSyncNotification = useCallback(() => {
+    setSyncNotification(null);
   }, []);
 
   const clearRecoveryWarnings = useCallback(() => {
     setRecoveryWarnings([]);
   }, []);
 
-  // Compute global Navbar status following Day 3 priority & safety rules
+  // Compute global Navbar status following Day 3 & Day 4 priority rules
   const globalDisplayStatus: GlobalSyncDisplayStatus = useMemo(() => {
+    if (openConflicts.length > 0) return 'CONFLICT_DETECTED';
     if (synchronizing) return 'SYNCHRONIZING';
     if (savingLocally) return 'SAVING_LOCALLY';
     if (!isOnline) return 'OFFLINE';
+    if (wsStatus === 'RECONNECTING') return 'RECONNECTING';
     if (failedCount > 0 || syncStatus === 'error') return 'SYNC_FAILED';
     if (pendingCount > 0) return 'SYNC_PENDING';
     if (recoveryPromptOpen || syncStatus === 'recovery_available') return 'RECOVERY_AVAILABLE';
     return 'ONLINE_SYNCED';
   }, [
+    openConflicts.length,
     synchronizing,
     savingLocally,
     isOnline,
+    wsStatus,
     failedCount,
     syncStatus,
     pendingCount,
@@ -930,9 +1436,11 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       value={{
         syncStatus,
         globalDisplayStatus,
+        wsStatus,
         isOnline,
         savingLocally,
         synchronizing,
+        workspaceId,
         currentVersion,
         localVersion,
         serverVersion,
@@ -947,6 +1455,10 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         localRecoveryBannerOpen,
         localRecoveryInfo,
         recoveryWarnings,
+        activeDevices,
+        openConflicts,
+        syncNotification,
+        dismissSyncNotification,
         clearRecoveryWarnings,
         dismissLocalRecoveryBanner,
         selectedRestaurantId,
@@ -970,6 +1482,9 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         recoverSnapshotById,
         syncNow,
         refreshQueueCounts,
+        refreshDevices,
+        refreshConflicts,
+        resolveConflictById,
       }}
     >
       {children}

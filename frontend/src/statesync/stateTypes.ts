@@ -61,6 +61,8 @@ export interface CaptureStateRequest {
   expectedVersion?: number | null;
   captureReason: string;
   forceCheckpoint?: boolean;
+  sessionId?: string;
+  deviceLabel?: string;
   stateData: WorkingStatePayload;
 }
 

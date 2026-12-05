@@ -13,6 +13,10 @@ public class CaptureStateRequest {
 
     private boolean forceCheckpoint = false;
 
+    private String sessionId;
+
+    private String deviceLabel;
+
     @NotNull(message = "stateData is required")
     private Map<String, Object> stateData;
 
@@ -57,5 +61,21 @@ public class CaptureStateRequest {
 
     public void setStateData(Map<String, Object> stateData) {
         this.stateData = stateData;
+    }
+
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public void setSessionId(String sessionId) {
+        this.sessionId = sessionId;
+    }
+
+    public String getDeviceLabel() {
+        return deviceLabel;
+    }
+
+    public void setDeviceLabel(String deviceLabel) {
+        this.deviceLabel = deviceLabel;
     }
 }

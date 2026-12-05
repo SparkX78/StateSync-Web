@@ -87,6 +87,8 @@ export type GlobalSyncDisplayStatus =
   | 'SAVING_LOCALLY'
   | 'SYNC_PENDING'
   | 'SYNCHRONIZING'
+  | 'RECONNECTING'
+  | 'CONFLICT_DETECTED'
   | 'SYNC_FAILED'
   | 'RECOVERY_AVAILABLE';
 

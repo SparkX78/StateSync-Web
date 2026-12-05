@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFF4ED" />
+      <stop offset="100%" stop-color="#FFE4D1" />
+    </linearGradient>
+  </defs>
+  <rect width="400" height="300" fill="url(#bg)" />
+  <circle cx="200" cy="135" r="56" fill="#FFFFFF" stroke="#F46A0B" stroke-width="4" />
+  <path d="M174 148c0-16 11-28 26-28s26 12 26 28H174Z" fill="#F46A0B" opacity="0.9" />
+  <path d="M168 152h64a4 4 0 0 1 0 8h-64a4 4 0 0 1 0-8Z" fill="#8B1E0F" />
+  <path d="M192 106c0-6 4-10 8-12M208 106c0-6 4-10 8-12" stroke="#F46A0B" stroke-width="3" stroke-linecap="round" />
+  <text x="200" y="228" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#8B1E0F">
+    ChatakeDar Khazana
+  </text>
+  <text x="200" y="248" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" fill="#9A4E24">
+    Fresh Indian Cuisine
+  </text>
+</svg>

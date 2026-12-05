@@ -7,6 +7,7 @@ import com.chatakedar.khazana.dto.UpdateCartItemRequest;
 import com.chatakedar.khazana.entity.Cart;
 import com.chatakedar.khazana.entity.CartItem;
 import com.chatakedar.khazana.entity.MenuItem;
+import com.chatakedar.khazana.entity.Restaurant;
 import com.chatakedar.khazana.entity.User;
 import com.chatakedar.khazana.exception.BadRequestException;
 import com.chatakedar.khazana.exception.ResourceNotFoundException;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -207,6 +209,52 @@ public class CartService {
             cart.setRestaurant(null);
         }
 
+        cartRepository.save(cart);
+        return mapToDTO(cart);
+    }
+
+    /**
+     * Reconciles PostgreSQL cart items to match an authoritative resolved state
+     * (used during conflict resolution; never places orders or executes payments).
+     */
+    @Transactional
+    public CartDTO reconcileCartFromQuantities(String email, Long targetRestaurantId, Map<Long, Integer> targetQuantities) {
+        Cart cart = getOrCreateUserCart(email);
+        cartItemRepository.deleteByCartId(cart.getId());
+        cart.getItems().clear();
+
+        if (targetQuantities == null || targetQuantities.isEmpty()) {
+            cart.setRestaurant(null);
+            cartRepository.save(cart);
+            return mapToDTO(cart);
+        }
+
+        Restaurant resolvedRestaurant = null;
+        for (Map.Entry<Long, Integer> entry : targetQuantities.entrySet()) {
+            Long menuItemId = entry.getKey();
+            Integer qty = entry.getValue();
+            if (menuItemId == null || qty == null || qty <= 0) {
+                continue;
+            }
+            Optional<MenuItem> itemOpt = menuItemRepository.findById(menuItemId);
+            if (itemOpt.isEmpty() || Boolean.FALSE.equals(itemOpt.get().getIsAvailable())) {
+                continue;
+            }
+            MenuItem menuItem = itemOpt.get();
+            if (targetRestaurantId != null && !menuItem.getRestaurant().getId().equals(targetRestaurantId)) {
+                continue;
+            }
+            if (resolvedRestaurant == null) {
+                resolvedRestaurant = menuItem.getRestaurant();
+            } else if (!resolvedRestaurant.getId().equals(menuItem.getRestaurant().getId())) {
+                continue;
+            }
+            CartItem cartItem = new CartItem(cart, menuItem, qty, menuItem.getPrice());
+            cart.getItems().add(cartItem);
+            cartItemRepository.save(cartItem);
+        }
+
+        cart.setRestaurant(cart.getItems().isEmpty() ? null : resolvedRestaurant);
         cartRepository.save(cart);
         return mapToDTO(cart);
     }

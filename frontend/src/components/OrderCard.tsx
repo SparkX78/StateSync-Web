@@ -2,6 +2,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { Order } from '../types';
+import { FoodImage } from './FoodImage';
 
 interface OrderCardProps {
   order: Order;
@@ -48,14 +49,11 @@ export const OrderCard: React.FC<OrderCardProps> = ({ order }) => {
       
       {/* Left: Thumbnail & Details */}
       <div className="flex items-center gap-4">
-        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0">
-          <img
-            src={
-              order.restaurantImageUrl ||
-              'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=400&q=80'
-            }
+        <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-gray-100 flex-shrink-0 border border-[#F3F3F3]">
+          <FoodImage
+            src={order.restaurantImageUrl}
             alt={order.restaurantName}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover object-center"
           />
         </div>
 

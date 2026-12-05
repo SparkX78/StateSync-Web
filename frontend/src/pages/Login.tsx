@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { ChefHat, Eye, EyeOff, AlertCircle, MailCheck, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { FoodImage } from '../components/FoodImage';
 
 export const Login: React.FC = () => {
   const { login, verifyOtp, resendOtp } = useAuth();
@@ -93,10 +94,10 @@ export const Login: React.FC = () => {
         {/* Left Side: Food Photography & Brand Message */}
         <div className="relative bg-[#2D1B0E] text-white p-8 sm:p-12 flex flex-col justify-between overflow-hidden min-h-[300px] md:min-h-[500px]">
           {/* Background Image */}
-          <img
-            src="https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=1000&q=80"
+          <FoodImage
+            src="/images/food/hero-biryani.jpg"
             alt="Indian Delicacy"
-            className="absolute inset-0 w-full h-full object-cover opacity-60"
+            className="absolute inset-0 w-full h-full object-cover object-center opacity-60"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent"></div>
 

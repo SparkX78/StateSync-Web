@@ -141,6 +141,18 @@ export const operationQueue = {
     await storageService.deleteOperation(operationId);
   },
 
+  async clearConflictedOperations(
+    userId: number,
+    workspaceKey: string = 'chatakedar-web'
+  ): Promise<void> {
+    const all = await storageService.getOperationsForWorkspace(userId, workspaceKey);
+    for (const op of all) {
+      if (op.status === 'CONFLICT' || op.status === 'PENDING' || op.status === 'SYNCING') {
+        await storageService.deleteOperation(op.operationId);
+      }
+    }
+  },
+
   async getQueueSummary(
     userId: number,
     workspaceKey: string = 'chatakedar-web'
