@@ -183,6 +183,16 @@ export const Navbar: React.FC<NavbarProps> = ({ onSearchClick }) => {
             </Link>
             {isAuthenticated && (
               <Link
+              to="/recovery-center"
+              className={`text-sm font-semibold transition-colors hover:text-[#F46A0B] ${
+                isActive('/recovery-center') ? 'text-[#F46A0B]' : 'text-[#444444]'
+              }`}
+            >
+              Recovery
+            </Link>
+          )}
+          {isAuthenticated && (
+            <Link
                 to="/state-history"
                 className={`text-sm font-semibold transition-colors hover:text-[#F46A0B] ${
                   isActive('/state-history') ? 'text-[#F46A0B]' : 'text-[#444444]'
@@ -349,6 +359,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onSearchClick }) => {
                 className="block px-3 py-2 rounded-lg text-base font-semibold text-[#202020] hover:bg-[#FFF4ED] hover:text-[#F46A0B]"
               >
                 Sync Conflicts {openConflicts.length > 0 ? `(${openConflicts.length})` : ''}
+              </Link>
+              <Link
+                to="/recovery-center"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block px-3 py-2 rounded-lg text-base font-semibold text-[#202020] hover:bg-[#FFF4ED] hover:text-[#F46A0B]"
+              >
+                Recovery Center
               </Link>
               <Link
                 to="/state-history"

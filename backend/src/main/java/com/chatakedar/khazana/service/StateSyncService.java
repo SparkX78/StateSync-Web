@@ -463,6 +463,16 @@ public class StateSyncService {
         // Safety: Never allow restoration to auto-complete an order or payment
         checkout.put("completed", false);
 
+        // A historical restore is a new auditable version. The source snapshot and
+        // intervening history remain intact; captureState enforces optimistic versioning.
+        CaptureStateRequest restoreCapture = new CaptureStateRequest();
+        restoreCapture.setWorkspaceKey(workspace.getWorkspaceKey());
+        restoreCapture.setExpectedVersion(workspace.getCurrentVersion());
+        restoreCapture.setCaptureReason("HISTORICAL_RESTORE_FROM_V" + snapshot.getVersion());
+        restoreCapture.setForceCheckpoint(true);
+        restoreCapture.setStateData(reconstructed);
+        CaptureStateResponse restoredVersion = captureState(email, restoreCapture);
+
         String recoveryStatus = warnings.isEmpty() ? "SUCCESS" : "PARTIAL_SUCCESS";
         String recoveryReason = (request != null && request.getRecoveryReason() != null && !request.getRecoveryReason().isBlank())
                 ? request.getRecoveryReason().trim()
@@ -471,7 +481,7 @@ public class StateSyncService {
         RecoveryHistory history = new RecoveryHistory();
         history.setWorkspace(workspace);
         history.setSnapshot(snapshot);
-        history.setRecoveredVersion(snapshot.getVersion());
+        history.setRecoveredVersion(restoredVersion.getVersion());
         history.setRecoveryStatus(recoveryStatus);
         history.setRecoveryReason(recoveryReason);
         history.setWarnings(warnings);
@@ -486,7 +496,7 @@ public class StateSyncService {
         RecoverStateResponse response = new RecoverStateResponse();
         response.setRecoveryHistoryId(savedHistory.getId());
         response.setSnapshotId(snapshot.getId());
-        response.setRecoveredVersion(snapshot.getVersion());
+        response.setRecoveredVersion(restoredVersion.getVersion());
         response.setRecoveryStatus(recoveryStatus);
         response.setRecoveryReason(recoveryReason);
         response.setRecoveredAt(savedHistory.getCreatedAt() != null ? savedHistory.getCreatedAt() : LocalDateTime.now());

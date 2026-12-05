@@ -1293,6 +1293,35 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       await refreshCart();
       applyWorkingStateToReact(state);
 
+      // Backend restore creates a new authoritative version. Advance local references
+      // before another autosave can be issued with the pre-restore expected version.
+      updateServerVersionRefs(recovered.recoveredVersion);
+      const now = recovered.recoveredAt || new Date().toISOString();
+      const nextLocalVersion = Math.max(localVersionRef.current + 1, recovered.recoveredVersion);
+      localVersionRef.current = nextLocalVersion;
+      setLocalVersion(nextLocalVersion);
+      setLastSavedAt(now);
+      setLastLocalSaveAt(now);
+      setLastSuccessfulSync(now);
+      if (user) {
+        await storageService.persistWorkingStateCheckpoint({
+          userId: user.id,
+          workspaceKey: WORKSPACE_KEY,
+          state,
+          localVersion: nextLocalVersion,
+          serverVersion: recovered.recoveredVersion,
+          snapshotType: 'FULL',
+          captureReason: 'RECOVERY_RESTORE',
+          syncMetadata: {
+            lastSuccessfulSync: now,
+            lastServerVersion: recovered.recoveredVersion,
+            lastLocalVersion: nextLocalVersion,
+            syncStatus: 'ONLINE_SYNCED',
+            lastSyncError: null,
+          },
+        });
+      }
+
       const restoredSig = computeCoreSignature(state);
       lastCapturedSignatureRef.current = restoredSig;
       lastLocalSignatureRef.current = restoredSig;
@@ -1305,7 +1334,7 @@ export const StateSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         navigate(targetRoute);
       }
     },
-    [refreshCart, applyWorkingStateToReact, location.pathname, navigate]
+    [refreshCart, applyWorkingStateToReact, location.pathname, navigate, updateServerVersionRefs, user]
   );
 
   const recoverSnapshotById = useCallback(

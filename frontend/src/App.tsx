@@ -21,6 +21,7 @@ import { Profile } from './pages/Profile';
 import { StateHistory } from './pages/StateHistory';
 import { SyncStatusPage } from './pages/SyncStatusPage';
 import { SyncConflictsPage } from './pages/SyncConflictsPage';
+import { RecoveryCenter } from './pages/RecoveryCenter';
 
 export const App: React.FC = () => {
   return (
@@ -90,6 +91,14 @@ export const App: React.FC = () => {
                   />
 
                   {/* Day 2: StateSync X History Page (Protected) */}
+                  <Route
+                    path="/recovery-center"
+                    element={<ProtectedRoute><RecoveryCenter /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/workspace-history"
+                    element={<ProtectedRoute><StateHistory /></ProtectedRoute>}
+                  />
                   <Route
                     path="/state-history"
                     element={

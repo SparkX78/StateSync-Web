@@ -436,3 +436,36 @@ Real-time cross-device synchronization is implemented with **Spring WebSocket + 
 ### 9. Known Limitations (Day 4 Scope)
 - Cross-device real-time messaging uses Spring's single-node in-memory STOMP broker (horizontal multi-node fan-out with Redis/RabbitMQ STOMP relay is outside Day 4 scope).
 - Time-travel history scrubbing, AI-assisted conflict resolution, and real payment gateway integration remain outside Day 4 scope.
+
+## Day 5 — Recovery Center and Final Integration
+
+### Recovery Center
+- Added the protected `/recovery-center` route with current server/local versions, IndexedDB save time, last successful sync, connectivity, pending operations, unresolved conflicts, and the latest server recovery points.
+- Snapshot inspection uses the existing authenticated history/detail API. The Center can restore the latest or previous valid server snapshot and links to `/workspace-history` (the existing `/state-history` interface remains available).
+- Restoring an older version warns that newer context may be replaced. Pending offline operations are retained and called out; open conflicts block restore until reviewed.
+- The backend validates snapshot ownership, restaurant/address availability, and reconciles against the authoritative live cart. Recovery keeps checkout incomplete and never creates an order or executes payment.
+- Historical restore now writes a new full checkpoint through the normal optimistic version path and retains the source snapshot and intervening history. Recovery outcome, source snapshot, resulting version, reason, and validation warnings remain auditable in `recovery_history`.
+- `Navbar` and mobile navigation now provide direct Recovery Center access. Continue-session and start-fresh actions are available from the Center.
+
+### Existing capability review
+- **Verified in source:** Day 1 ordering/authentication/cart/checkout/order APIs and screens; Day 2 server snapshot/delta history and restore validation; Day 3 IndexedDB, service worker, offline operation queue and synchronization endpoints; Day 4 authenticated WebSocket sessions, device status and conflict resolution.
+- **Verified by tests in this checkout:** 11 backend unit tests and the frontend TypeScript/Vite production build. This run did not execute the previously documented live API, multi-device browser, offline interruption, or visual audit scenarios.
+- **Not added:** a distinct backend recovery-decision endpoint; the existing version checks, conflict detection, ownership validation, and safe cart reconciliation remain the trusted backend decision/safety logic. The Center presents local IndexedDB details in the authenticated client.
+
+### Security review and limitations
+- Reviewed BCrypt configuration, JWT parsing/expiry validation, authenticated principal usage, snapshot ownership checks, WebSocket CONNECT/SUBSCRIBE authorization, state sanitization, and order/payment safety during restore.
+- JWT signing now requires `JWT_SECRET` (a random secret of at least 32 bytes); no signing key is committed or supplied as a default. CORS and WebSocket origins default to the two local Vite origins and can be set with the comma-separated `CORS_ALLOWED_ORIGINS` environment variable for deployment.
+- Account isolation for local data is keyed and checked by authenticated user ID. Full browser-based account-switch and corrupted-snapshot scenarios were not executed in this run.
+- No schema migration was introduced; existing JPA entities/tables and `recovery_history` are reused.
+
+## Project Completion Summary
+
+- **Day 1:** Food ordering foundation with restaurants, menus, cart, COD checkout, orders, and profile.
+- **Day 2:** Authenticated working-state capture, versioned snapshots/deltas, history inspection, and recovery validation.
+- **Day 3:** IndexedDB local persistence, service worker support, offline operation queue, and sync status.
+- **Day 4:** Cross-device session visibility, WebSocket synchronization, conflict detection, and resolution.
+- **Day 5:** Recovery Center, safer historical restore checkpointing, navigation integration, and verification notes.
+
+The live cross-device, offline recovery, end-to-end food ordering, and responsive visual scenarios remain to be rerun as final demonstration checks; no result is claimed for them in this Day 5 run.
+
+For local backend startup, set `JWT_SECRET` to a random value of at least 32 bytes before running Spring Boot. Set `CORS_ALLOWED_ORIGINS` to the exact frontend origins when the frontend is hosted anywhere beyond the local Vite defaults.
